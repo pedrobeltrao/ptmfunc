@@ -405,65 +405,139 @@ export default function ProteinPage() {
         onTogglePin={handleTogglePin}
       />
 
-      {/* 6 Clean Data Tabs */}
-      <nav ref={tabsRef} className="tabs-bar" aria-label="Protein data modalities">
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'sites' ? 'active' : ''}`}
-          onClick={() => handleSelectTab('sites')}
-        >
-          All Sites Matrix
-          <span className="tab-count">{enrichedSites.length}</span>
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'cellfunc' ? 'active' : ''}`}
-          onClick={() => handleSelectTab('cellfunc')}
-        >
-          Cellular Functions
-          <span className="tab-count">
-            {new Set(cellularFunctions.map((c) => c.site_id)).size}
-          </span>
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'ppi' ? 'active' : ''}`}
-          onClick={() => handleSelectTab('ppi')}
-        >
-          Protein Interactions
-          <span className="tab-count">{ppiRegulations.length + partnerInPpi.length}</span>
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'regulation' ? 'active' : ''}`}
-          onClick={() => handleSelectTab('regulation')}
-        >
-          Condition Regulation
-          <span className="tab-count">
-            {protReg?.total_events ? formatNumber(protReg.total_events) : 'qPTM'}
-          </span>
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'kinases' ? 'active' : ''}`}
-          onClick={() => handleSelectTab('kinases')}
-        >
-          Kinase Signaling
-          <span className="tab-count">
-            {kinases.length + knownSubstrates.length > 0
-              ? kinases.length + knownSubstrates.length
-              : 'AFK'}
-          </span>
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'variants' ? 'active' : ''}`}
-          onClick={() => handleSelectTab('variants')}
-        >
-          Disease Variants
-          <span className="tab-count">{variants.length}</span>
-        </button>
-      </nav>
+      {/* 6 Clean Data Tabs — clearly signal selected-site data availability */}
+      {(() => {
+        const selLabel = selectedSite ? `${selectedSite.residue}${selectedSite.position}` : null;
+        const cfSiteCount = selectedSite?.cellFuncs?.length || 0;
+        const cfProtCount = new Set(cellularFunctions.map((c) => c.site_id)).size;
+
+        const ppiSiteCount = selectedSite?.ppis?.length || 0;
+        const ppiProtCount = ppiRegulations.length + partnerInPpi.length;
+
+        const regSiteCount =
+          (selectedSite?.qptmEventsCount || 0) + (selectedSite?.siteSignatures?.length || 0);
+        const regProtCount = (protReg?.total_events || 0) + signatures.length;
+
+        const kinSiteHasAfk = Boolean(selectedSite?.afkPrediction);
+        const kinSiteCurated = selectedSite?.curatedKinases?.length || 0;
+        const kinSiteHasData = kinSiteCurated > 0 || kinSiteHasAfk;
+        const kinProtCount = kinases.length + knownSubstrates.length;
+
+        const varSiteCount = selectedSite?.nearbyVariants?.length || 0;
+        const varProtCount = variants.length;
+
+        const tabBadge = (siteHas, siteLabelText, protTotal, modalityName) => {
+          if (!selectedSite) {
+            return <span className="tab-count">{protTotal}</span>;
+          }
+          if (siteHas) {
+            return (
+              <span
+                className="tab-site-indicator tab-site-indicator--has"
+                title={`${selLabel} has ${modalityName} data (${protTotal} across ${protein.gene_name || protein.uniprot})`}
+              >
+                <span className="tab-site-dot tab-site-dot--on" />
+                {siteLabelText}
+              </span>
+            );
+          }
+          return (
+            <span
+              className="tab-site-indicator tab-site-indicator--empty"
+              title={`No ${modalityName} data for ${selLabel}${
+                protTotal ? ` (${protTotal} on other sites of ${protein.gene_name || protein.uniprot})` : ''
+              }`}
+            >
+              <span className="tab-site-dot tab-site-dot--off" />
+              {protTotal ? `0 / ${protTotal}` : '0'}
+            </span>
+          );
+        };
+
+        return (
+          <nav ref={tabsRef} className="tabs-bar" aria-label="Protein data modalities">
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'sites' ? 'active' : ''}`}
+              onClick={() => handleSelectTab('sites')}
+            >
+              All Sites Matrix
+              <span className="tab-count">{enrichedSites.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'cellfunc' ? 'active' : ''} ${
+                selectedSite && cfSiteCount === 0 ? 'tab-btn--site-empty' : ''
+              }`}
+              onClick={() => handleSelectTab('cellfunc')}
+            >
+              Cellular Functions
+              {tabBadge(
+                cfSiteCount > 0,
+                selectedSite?.hcCellFuncSlugs?.length > 0
+                  ? `${selectedSite.hcCellFuncSlugs.length} HC`
+                  : `${cfSiteCount} scored`,
+                cfProtCount,
+                'cellular function'
+              )}
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'ppi' ? 'active' : ''} ${
+                selectedSite && ppiSiteCount === 0 ? 'tab-btn--site-empty' : ''
+              }`}
+              onClick={() => handleSelectTab('ppi')}
+            >
+              Protein Interactions
+              {tabBadge(ppiSiteCount > 0, `${ppiSiteCount}`, ppiProtCount, 'PPI regulation')}
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'regulation' ? 'active' : ''} ${
+                selectedSite && regSiteCount === 0 ? 'tab-btn--site-empty' : ''
+              }`}
+              onClick={() => handleSelectTab('regulation')}
+            >
+              Condition Regulation
+              {tabBadge(
+                regSiteCount > 0,
+                formatNumber(regSiteCount),
+                regProtCount > 0 ? formatNumber(regProtCount) : 0,
+                'condition regulation'
+              )}
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'kinases' ? 'active' : ''} ${
+                selectedSite && !kinSiteHasData && !isKinase ? 'tab-btn--site-empty' : ''
+              }`}
+              onClick={() => handleSelectTab('kinases')}
+            >
+              Kinase Signaling
+              {tabBadge(
+                kinSiteHasData || isKinase,
+                kinSiteCurated > 0
+                  ? `${kinSiteCurated}${kinSiteHasAfk ? ' + AFK' : ''}`
+                  : kinSiteHasAfk
+                  ? 'AFK'
+                  : `${knownSubstrates.length} sub`,
+                kinProtCount || (afkProtein?.results?.length ? 'AFK' : 0),
+                'kinase signaling'
+              )}
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'variants' ? 'active' : ''} ${
+                selectedSite && varSiteCount === 0 ? 'tab-btn--site-empty' : ''
+              }`}
+              onClick={() => handleSelectTab('variants')}
+            >
+              Disease Variants
+              {tabBadge(varSiteCount > 0, `${varSiteCount}`, varProtCount, 'disease variant')}
+            </button>
+          </nav>
+        );
+      })()}
 
       {/* Tab 1: All Sites Multi-Modal Matrix (default) */}
       {activeTab === 'sites' && (

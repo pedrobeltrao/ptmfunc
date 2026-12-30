@@ -429,9 +429,9 @@ export default function KinaseSignalingTab({
     };
   }, [uniprot]);
 
-  // Curated upstream filters
+  // Curated upstream filters (default to selected site only)
   const [curatedLicenseFilter, setCuratedLicenseFilter] = useState('all'); // all | permissive
-  const [curatedSelectedSiteOnly, setCuratedSelectedSiteOnly] = useState(false);
+  const [curatedSelectedSiteOnly, setCuratedSelectedSiteOnly] = useState(true);
 
   // --- Downstream State (Known Curated Substrates) ---
   const [subSearch, setSubSearch] = useState('');
@@ -572,6 +572,54 @@ export default function KinaseSignalingTab({
       }
     }
     return set;
+  }, [kinases, activeAfkSite]);
+
+  // Exact overlap between curated kinases for this site and AFK Top 15 (plus actual AFK ranks)
+  const curatedAfkOverlap = useMemo(() => {
+    if (!activeAfkSite) return { top15Matches: [], outsideTop15: [], allCuratedNames: [] };
+    const pos = Number(activeAfkSite.unp_residue_number);
+    const siteCurated = (kinases || []).filter((k) => Number(k.position) === pos);
+    if (siteCurated.length === 0) {
+      return { top15Matches: [], outsideTop15: [], allCuratedNames: [] };
+    }
+
+    const sortedAll = [...(activeAfkSite.kinases || [])].sort(
+      (a, b) => Number(b.score || 0) - Number(a.score || 0)
+    );
+    const rankByKey = new Map();
+    sortedAll.forEach((k, idx) => {
+      const rank = idx + 1;
+      if (k.kinase_accession) rankByKey.set(String(k.kinase_accession).toUpperCase(), rank);
+      if (k.kinase_name) rankByKey.set(String(k.kinase_name).toUpperCase(), rank);
+    });
+
+    const seen = new Set();
+    const top15Matches = [];
+    const outsideTop15 = [];
+    const allCuratedNames = [];
+
+    for (const k of siteCurated) {
+      const name = k.enzyme_gene || k.enzyme_uniprot;
+      const dedupKey = String(name || '').toUpperCase();
+      if (!dedupKey || seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      allCuratedNames.push(name);
+
+      const rank =
+        (k.enzyme_uniprot && rankByKey.get(String(k.enzyme_uniprot).toUpperCase())) ||
+        (k.enzyme_gene && rankByKey.get(String(k.enzyme_gene).toUpperCase())) ||
+        null;
+
+      if (rank !== null && rank <= 15) {
+        top15Matches.push({ name, rank });
+      } else {
+        outsideTop15.push({ name, rank });
+      }
+    }
+
+    top15Matches.sort((a, b) => a.rank - b.rank);
+    outsideTop15.sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999));
+    return { top15Matches, outsideTop15, allCuratedNames };
   }, [kinases, activeAfkSite]);
 
   // PTMsigDB KINASE-* signatures for the currently selected site (for cross-highlighting)
@@ -1014,11 +1062,36 @@ export default function KinaseSignalingTab({
                           </span>
                         </div>
                         <div className="flex-row flex-wrap" style={{ gap: 6 }}>
-                          {curatedMatchSet.size > 0 && (
-                            <span className="tag tag-teal">
-                              <CheckCircle2 size={12} /> Curated experimental match
+                          {curatedAfkOverlap.top15Matches.length > 0 ? (
+                            <span
+                              className="tag tag-teal"
+                              title="Curated experimental kinase(s) appearing within the AlphaFold Kinome Top 15 predictions"
+                            >
+                              <CheckCircle2 size={12} /> Top-15 curated match:{' '}
+                              {curatedAfkOverlap.top15Matches
+                                .slice(0, 3)
+                                .map((m) => `${m.name} (#${m.rank})`)
+                                .join(', ')}
                             </span>
-                          )}
+                          ) : curatedAfkOverlap.outsideTop15.length > 0 ? (
+                            <span
+                              className="tag tag-muted"
+                              title={`Curated kinases for ${activeAfkSite.unp_residue_name}${activeAfkSite.unp_residue_number}: ${curatedAfkOverlap.outsideTop15
+                                .map((m) => (m.rank ? `${m.name} (AFK #${m.rank})` : `${m.name} (not in AFK)`))
+                                .join(', ')}`}
+                            >
+                              Curated on {activeAfkSite.unp_residue_name}
+                              {activeAfkSite.unp_residue_number}:{' '}
+                              {curatedAfkOverlap.outsideTop15
+                                .slice(0, 3)
+                                .map((m) => (m.rank ? `${m.name} (#${m.rank})` : m.name))
+                                .join(', ')}
+                              {curatedAfkOverlap.outsideTop15.length > 3
+                                ? ` +${curatedAfkOverlap.outsideTop15.length - 3}`
+                                : ''}{' '}
+                              (outside Top 15)
+                            </span>
+                          ) : null}
                           {ptmSigKinaseSet.size > 0 && (
                             <span className="tag tag-blue">
                               PTMsigDB KINASE: {Array.from(ptmSigKinaseSet).slice(0, 3).join(', ')}
@@ -1151,6 +1224,17 @@ export default function KinaseSignalingTab({
                   ? ` for ${selectedSite.residue}${selectedSite.position}`
                   : ''}
                 .
+                {curatedSelectedSiteOnly && kinases.length > 0 && (
+                  <div style={{ marginTop: 10 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setCuratedSelectedSiteOnly(false)}
+                    >
+                      Show all {kinases.length} curated kinase links across {geneLabel}
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="data-table-wrap">

@@ -7,15 +7,35 @@ export function ScoreBar({ score, showLabel = false }) {
   }
   const s = Math.max(0, Math.min(1, Number(score)));
   const color = scoreColor(s);
+  const bg =
+    s >= 0.75
+      ? '#FEF2F2'
+      : s >= 0.5
+      ? '#FFFBEB'
+      : s >= 0.25
+      ? '#F0FDFA'
+      : '#F8FAFC';
+  const border =
+    s >= 0.75
+      ? '#FECACA'
+      : s >= 0.5
+      ? '#FDE68A'
+      : s >= 0.25
+      ? '#99F6E4'
+      : '#E2E8F0';
   return (
     <span className="score-cell" title={`Ochoa Functional Score: ${s.toFixed(4)}`}>
-      <span className="score-bar-track">
-        <span
-          className="score-bar-fill"
-          style={{ width: `${Math.round(s * 100)}%`, backgroundColor: color }}
-        />
-      </span>
-      <span className="score-num" style={{ color }}>
+      <span
+        className="score-num"
+        style={{
+          color,
+          background: bg,
+          border: `1px solid ${border}`,
+          borderRadius: 4,
+          padding: '1px 6px',
+          lineHeight: 1.45,
+        }}
+      >
         {formatScore(s, 3)}
       </span>
       {showLabel && (

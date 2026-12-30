@@ -313,76 +313,29 @@ export default function SiteDossier({
               )}
             </div>
 
-            {/* 4-Pillar Horizontal SVG */}
-            <svg
-              viewBox="0 0 380 124"
-              style={{ width: '100%', height: 'auto', display: 'block', marginBottom: 10 }}
-              role="img"
-              aria-label="4-Pillar Functional Score Breakdown"
-            >
-              {[0, 0.5, 1].map((g) => {
-                const gx = 104 + g * 224;
-                return (
-                  <g key={g}>
-                    <line x1={gx} x2={gx} y1={4} y2={106} stroke="#EEF2F6" strokeWidth={1} />
-                    <text
-                      x={gx}
-                      y={119}
-                      textAnchor="middle"
-                      fontSize="9"
-                      fontFamily="var(--font-mono)"
-                      fill="#94A3B8"
-                    >
-                      {g.toFixed(1)}
-                    </text>
-                  </g>
-                );
-              })}
-              {PILLARS.map((p, idx) => {
-                const y = 8 + idx * 25;
+            {/* 4-Pillar Compact Numeric Summary (no bulky bar plot) */}
+            <div className="dossier-pillars-grid" aria-label="4-Pillar Functional Score Breakdown">
+              {PILLARS.map((p) => {
                 const val = site[p.key];
                 const num =
                   val !== null && val !== undefined ? Math.max(0, Math.min(1, Number(val))) : null;
-                const barW = num !== null ? Math.max(3, num * 224) : 0;
                 return (
-                  <g key={p.key}>
-                    <title>{`${p.label}: ${num !== null ? num.toFixed(3) : 'N/A'} — ${p.desc}`}</title>
-                    <text
-                      x={98}
-                      y={y + 11}
-                      textAnchor="end"
-                      fontSize="10.5"
-                      fontWeight="500"
-                      fill="#334155"
+                  <div
+                    key={p.key}
+                    className="dossier-pillar-cell"
+                    title={`${p.label}: ${num !== null ? num.toFixed(3) : 'N/A'} — ${p.desc}`}
+                  >
+                    <span className="dossier-pillar-lbl">{p.label}</span>
+                    <span
+                      className="mono dossier-pillar-val"
+                      style={{ color: num !== null ? p.color : '#94A3B8' }}
                     >
-                      {p.label}
-                    </text>
-                    <rect x={104} y={y + 1} width={224} height={13} rx={3} fill="#F1F5F9" />
-                    {num !== null && (
-                      <rect
-                        x={104}
-                        y={y + 1}
-                        width={barW}
-                        height={13}
-                        rx={3}
-                        fill={p.color}
-                        opacity={0.88}
-                      />
-                    )}
-                    <text
-                      x={336}
-                      y={y + 11}
-                      fontSize="10"
-                      fontFamily="var(--font-mono)"
-                      fontWeight="600"
-                      fill={num !== null ? p.color : '#94A3B8'}
-                    >
-                      {num !== null ? num.toFixed(2) : 'N/A'}
-                    </text>
-                  </g>
+                      {num !== null ? num.toFixed(2) : '—'}
+                    </span>
+                  </div>
                 );
               })}
-            </svg>
+            </div>
 
             {/* 15-mer Sequence Motif */}
             <div style={{ marginBottom: 10 }}>

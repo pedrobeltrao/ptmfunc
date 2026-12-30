@@ -1804,4 +1804,88 @@
   border-radius: var(--radius-sm);
 }
 
+/* ===================== COMPACT 4-PILLAR NUMERIC GRID ===================== */
+.dossier-pillars-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.dossier-pillar-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+}
+
+.dossier-pillar-lbl {
+  font-size: 0.67rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dossier-pillar-val {
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+/* ===================== TAB SELECTED-SITE AVAILABILITY INDICATORS ===================== */
+.tab-site-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+
+.tab-site-indicator--has {
+  background: #F0FDFA;
+  color: #0F766E;
+  border: 1px solid #99F6E4;
+}
+
+.tab-site-indicator--empty {
+  background: #F8FAFC;
+  color: var(--ink-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.tab-site-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.tab-site-dot--on {
+  background: #0F766E;
+}
+
+.tab-site-dot--off {
+  background: transparent;
+  border: 1.5px solid #CBD5E1;
+}
+
+.tab-btn--site-empty:not(.active) {
+  color: var(--ink-subtle);
+}
+
+.tab-btn--site-empty:not(.active):hover {
+  color: var(--ink-secondary);
+}
+
+
 

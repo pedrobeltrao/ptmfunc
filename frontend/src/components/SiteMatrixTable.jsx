@@ -9,9 +9,10 @@ import {
 import { ScoreBar } from './ScoreBadge';
 
 const PRESETS = [
-  { id: 'all', label: 'All' },
-  { id: 'multimodal', label: 'Multi-Modal (≥3)' },
-  { id: 'novel_high', label: 'Novel High-Score (Non-PSP)' },
+  { id: 'all', label: 'All Sites' },
+  { id: 'score_05', label: 'Score ≥ 0.5' },
+  { id: 'score_07', label: 'Score ≥ 0.7' },
+  { id: 'novel_high', label: 'Novel ≥ 0.5 (Non-PSP)' },
   { id: 'ppi', label: 'PPI Switches' },
   { id: 'exact_variant', label: 'Exact Variant Hits' },
   { id: 'ordered_exposed', label: 'Ordered / Exposed' },
@@ -90,7 +91,8 @@ export default function SiteMatrixTable({
     const q = (siteFilter || '').trim().toLowerCase();
     const list = enrichedSites.filter((s) => {
       // Preset filter
-      if (preset === 'multimodal' && (s.evidenceCount ?? 0) < 3) return false;
+      if (preset === 'score_05' && (s.functional_score ?? -1) < 0.5) return false;
+      if (preset === 'score_07' && (s.functional_score ?? -1) < 0.7) return false;
       if (
         preset === 'novel_high' &&
         !((s.functional_score ?? -1) >= 0.5 && !s.is_known_psp)
