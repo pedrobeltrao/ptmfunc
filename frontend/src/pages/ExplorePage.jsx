@@ -278,7 +278,10 @@ export default function ExplorePage() {
                 </option>
               ))}
             </select>
-            <label className="filter-checkbox">
+            <label
+              className="filter-checkbox"
+              title="High-Confidence cellular function predictions at False Positive Rate (FPR) < 5%"
+            >
               <input
                 type="checkbox"
                 checked={filters.hc_only}
@@ -333,7 +336,10 @@ export default function ExplorePage() {
               />
               PPI Structural Interface
             </label>
-            <label className="filter-checkbox">
+            <label
+              className="filter-checkbox"
+              title="Pathogenic / Likely Pathogenic missense variants within ±7 aa (UniProt humsavar)"
+            >
               <input
                 type="checkbox"
                 checked={filters.has_variant}
@@ -349,7 +355,10 @@ export default function ExplorePage() {
               />
               Has Curated Kinase
             </label>
-            <label className="filter-checkbox">
+            <label
+              className="filter-checkbox"
+              title="PhosphoSitePlus (PSP) curated regulatory phosphosite"
+            >
               <input
                 type="checkbox"
                 checked={filters.psp_only}
@@ -407,12 +416,21 @@ export default function ExplorePage() {
                   <th className="sortable" onClick={() => toggleSort('spectral_counts')}>
                     MS Counts <ArrowUpDown size={11} />
                   </th>
-                  <th>Cellular Functions</th>
+                  <th title="High-Confidence (FPR < 5%) predicted cellular functions (van Gerwen et al. 2026)">
+                    Cellular Functions
+                  </th>
                   <th className="sortable" onClick={() => toggleSort('ppi_reg_count')}>
                     PPIs <ArrowUpDown size={11} />
                   </th>
                   <th className="sortable" onClick={() => toggleSort('kinase_count')}>
                     Kinases <ArrowUpDown size={11} />
+                  </th>
+                  <th
+                    className="sortable"
+                    onClick={() => toggleSort('nearby_pathogenic_variants')}
+                    title="Pathogenic / Likely Pathogenic variants within ±7 aa (UniProt humsavar)"
+                  >
+                    Variants <ArrowUpDown size={11} />
                   </th>
                   <th>Annotations</th>
                 </tr>
@@ -420,7 +438,7 @@ export default function ExplorePage() {
               <tbody>
                 {!loading && result.items.length === 0 && (
                   <tr>
-                    <td colSpan={10}>
+                    <td colSpan={11}>
                       <div className="state-box">
                         No phosphosites match the current filter criteria.
                       </div>
@@ -461,17 +479,24 @@ export default function ExplorePage() {
                         {hcList.length > 0 ? (
                           <div className="flex-row flex-wrap" style={{ gap: 4 }}>
                             {hcList.slice(0, 2).map((slug) => (
-                              <Link
+                              <button
                                 key={slug}
-                                to={`/explore?process=${encodeURIComponent(slug)}&hc_only=1`}
+                                type="button"
+                                onClick={() => updateFilter({ process: slug, hc_only: true })}
                                 className="tag tag-teal tag-link"
-                                title={`Filter by ${PROCESS_MAP[slug]?.label || slug} (HC)`}
+                                style={{ border: 'none', cursor: 'pointer' }}
+                                title={`Filter by ${PROCESS_MAP[slug]?.label || slug} — High-Confidence (FPR < 5%)`}
                               >
                                 {PROCESS_MAP[slug]?.short || slug}
-                              </Link>
+                              </button>
                             ))}
                             {hcList.length > 2 && (
-                              <span className="text-xs text-subtle">+{hcList.length - 2}</span>
+                              <span
+                                className="text-xs text-subtle"
+                                title="Additional High-Confidence (FPR < 5%) cellular functions"
+                              >
+                                +{hcList.length - 2}
+                              </span>
                             )}
                           </div>
                         ) : (
@@ -504,18 +529,39 @@ export default function ExplorePage() {
                           '0'
                         )}
                       </td>
+                      <td className="mono">
+                        {s.nearby_pathogenic_variants > 0 ? (
+                          <Link
+                            to={`${protBase}&tab=variants`}
+                            className="tag tag-red tag-link"
+                            title="Pathogenic / Likely Pathogenic variants within ±7 aa (UniProt humsavar)"
+                          >
+                            {s.nearby_pathogenic_variants}
+                          </Link>
+                        ) : (
+                          '0'
+                        )}
+                      </td>
                       <td>
                         <div className="flex-row flex-wrap" style={{ gap: 4 }}>
-                          {Boolean(s.is_known_psp) && <span className="tag tag-teal">PSP</span>}
-                          {Boolean(s.is_hotspot) && <span className="tag tag-amber">Hotspot</span>}
-                          {s.nearby_pathogenic_variants > 0 && (
-                            <Link
-                              to={`${protBase}&tab=variants`}
-                              className="tag tag-red tag-link"
-                              title="View nearby pathogenic variants"
+                          {Boolean(s.is_known_psp) && (
+                            <span
+                              className="tag tag-teal"
+                              title="PhosphoSitePlus (PSP) curated regulatory phosphosite"
                             >
-                              {s.nearby_pathogenic_variants} Var
-                            </Link>
+                              PSP
+                            </span>
+                          )}
+                          {Boolean(s.is_hotspot) && (
+                            <span
+                              className="tag tag-amber"
+                              title="3D phosphorylation structural hotspot"
+                            >
+                              Hotspot
+                            </span>
+                          )}
+                          {!s.is_known_psp && !s.is_hotspot && (
+                            <span className="text-subtle">—</span>
                           )}
                         </div>
                       </td>

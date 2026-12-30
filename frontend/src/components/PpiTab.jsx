@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom';
 import { Box, ArrowUpDown } from 'lucide-react';
 import { formatSci, formatScore } from '../api';
 import { parseRowInterfaceResidues } from '../hooks/useProteinData';
+import SiteContextBanner from './SiteContextBanner';
 
 export default function PpiTab({
+  geneName = '',
   ppiRegulations = [],
   partnerInPpi = [],
   sites = [],
@@ -27,6 +29,30 @@ export default function PpiTab({
     });
     return arr;
   }, [ppiRegulations, sortKey, sortDir]);
+
+  const selectedSitePpiCount = useMemo(() => {
+    if (!selectedSite) return 0;
+    return (ppiRegulations || []).filter(
+      (p) =>
+        p.site_id === selectedSite.site_id || Number(p.position) === Number(selectedSite.position)
+    ).length;
+  }, [ppiRegulations, selectedSite]);
+
+  const ppiJumpSites = useMemo(() => {
+    const withPpi = (sites || []).filter(
+      (s) => (s.ppis?.length || 0) > 0 && (!selectedSite || s.site_id !== selectedSite.site_id)
+    );
+    withPpi.sort(
+      (a, b) =>
+        (b.ppis?.length || 0) - (a.ppis?.length || 0) ||
+        (b.ppiMaxAbsBeta || 0) - (a.ppiMaxAbsBeta || 0)
+    );
+    return withPpi.slice(0, 4).map((s) => ({
+      site: s,
+      label: `${s.residue}${s.position}`,
+      detail: `(${s.ppis.length})`,
+    }));
+  }, [sites, selectedSite]);
 
   const toggleSort = (key) => {
     if (sortKey === key) {
@@ -63,8 +89,30 @@ export default function PpiTab({
     );
   }
 
+  const totalProtAssoc = ppiRegulations.length + partnerInPpi.length;
+  const genePrefix = geneName ? `${geneName} ` : '';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {selectedSite && selectedSitePpiCount === 0 && totalProtAssoc > 0 && (
+        <SiteContextBanner
+          message={
+            <>
+              No Ogata 2026 PPI regulation data for{' '}
+              <strong className="mono">
+                {genePrefix}
+                {selectedSite.residue}
+                {selectedSite.position}
+              </strong>{' '}
+              — showing <strong>{totalProtAssoc}</strong> protein-level association
+              {totalProtAssoc === 1 ? '' : 's'} on other sites below.
+            </>
+          }
+          jumpSites={ppiJumpSites}
+          onSelectSite={onSelectSite}
+        />
+      )}
+
       {/* Interactive SVG Volcano / Effect Plot */}
       {plotStats && (
         <div className="panel">
@@ -74,7 +122,8 @@ export default function PpiTab({
                 Phosphorylation–Interaction Effect Plot (Ogata et al. 2026)
               </div>
               <div className="panel-subtitle">
-                Regression effect size (<span className="mono">β</span>: stabilizing &gt; 0 vs.
+                CPTAC multi-cancer tumor phosphoproteomics &amp; proteomics co-variation —
+                regression effect size (<span className="mono">β</span>: stabilizing &gt; 0 vs.
                 destabilizing &lt; 0) plotted against <span className="mono">-log10(FDR)</span>.
                 Click any point to focus its phosphosite.
               </div>
@@ -283,7 +332,11 @@ export default function PpiTab({
                   <th className="sortable" onClick={() => toggleSort('fdr')}>
                     FDR <ArrowUpDown size={11} />
                   </th>
-                  <th className="sortable" onClick={() => toggleSort('pdockq')}>
+                  <th
+                    className="sortable"
+                    onClick={() => toggleSort('pdockq')}
+                    title="AlphaFold-Multimer interface quality score: > 0.23 acceptable, > 0.50 high confidence"
+                  >
                     pDockQ <ArrowUpDown size={11} />
                   </th>
                   <th>Structural / Loc Evidence</th>
@@ -418,7 +471,9 @@ export default function PpiTab({
                     Effect (<span style={{ textTransform: 'none' }}>β</span>)
                   </th>
                   <th>FDR</th>
-                  <th>pDockQ</th>
+                  <th title="AlphaFold-Multimer interface quality score: > 0.23 acceptable, > 0.50 high confidence">
+                    pDockQ
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -446,7 +501,16 @@ export default function PpiTab({
                           {isStab ? 'Stabilizing' : 'Destabilizing'}
                         </span>
                       </td>
-                      <td className="mono">{Number(p.beta).toFixed(3)}</td>
+                      <td
+                        className="mono"
+                        style={{
+                          fontWeight: 600,
+                          color: isStab ? 'var(--bio-stabilizing)' : 'var(--bio-destabilizing)',
+                        }}
+                      >
+                        {Number(p.beta) > 0 ? '+' : ''}
+                        {Number(p.beta).toFixed(3)}
+                      </td>
                       <td className="mono">{formatSci(p.fdr)}</td>
                       <td className="mono">{formatScore(p.pdockq, 2)}</td>
                     </tr>

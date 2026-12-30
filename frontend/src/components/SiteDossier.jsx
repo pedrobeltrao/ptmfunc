@@ -10,7 +10,6 @@ import {
   Box,
   CheckCircle2,
   ArrowRight,
-  Info,
 } from 'lucide-react';
 import {
   api,
@@ -160,7 +159,7 @@ export default function SiteDossier({
   const flags = site.evidenceFlags || {};
   const cfBySlug = Object.fromEntries((site.cellFuncs || []).map((c) => [c.process_slug, c]));
   const flankingVariants = (site.nearbyVariants || []).filter(
-    (v) => Number(v.distance_to_site) !== 0 && Number(v.position) !== Number(site.position)
+    (v) => Number(v.position) !== Number(site.position)
   );
   const exactVariants = site.exactVariants || [];
   const pubmedUrl = `https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(
@@ -219,34 +218,46 @@ export default function SiteDossier({
             {pinnedCount > 0 && <span className="mono text-xs">({pinnedCount}/4)</span>}
           </button>
 
-          {Boolean(site.is_known_psp) && <span className="tag tag-teal">PSP Known</span>}
-          {Boolean(site.is_hotspot) && <span className="tag tag-amber">Hotspot</span>}
+          {Boolean(site.is_known_psp) && (
+            <span className="tag tag-teal" title="Known regulatory phosphosite in PhosphoSitePlus">
+              PSP Known
+            </span>
+          )}
+          {Boolean(site.is_hotspot) && (
+            <span className="tag tag-amber" title="3D structural phosphorylation hotspot">
+              Hotspot
+            </span>
+          )}
           {Boolean(site.hasDirectInterface || site.is_interface) && (
-            <span className="tag tag-blue">Interface</span>
+            <span className="tag tag-blue" title="Located at a protein-protein interaction interface">
+              Interface
+            </span>
           )}
         </div>
 
-        {/* 6-Modality Status Chips (click to jump directly to tab) */}
-        <div className="site-dossier-chips">
-          {MODALITY_CHIPS.map((m) => {
-            const active = Boolean(flags[m.key]);
-            return (
-              <button
-                key={m.key}
-                type="button"
-                className={`dossier-mod-chip ${active ? 'dossier-mod-chip--on' : ''}`}
-                onClick={() => onSelectTab?.(m.tab)}
-                title={`Jump to ${m.label} tab (${active ? 'evidence present' : 'no high-confidence evidence'})`}
-              >
-                <span
-                  className="dossier-mod-dot"
-                  style={{ background: active ? m.color : '#CBD5E1' }}
-                />
-                {m.label}
-              </button>
-            );
-          })}
-        </div>
+        {/* 6-Modality Status Chips — shown ONLY when collapsed as a compact summary strip */}
+        {collapsed && (
+          <div className="site-dossier-chips">
+            {MODALITY_CHIPS.map((m) => {
+              const active = Boolean(flags[m.key]);
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  className={`dossier-mod-chip ${active ? 'dossier-mod-chip--on' : ''}`}
+                  onClick={() => onSelectTab?.(m.tab)}
+                  title={`Jump to ${m.label} tab (${active ? 'evidence present' : 'no high-confidence evidence'})`}
+                >
+                  <span
+                    className="dossier-mod-dot"
+                    style={{ background: active ? m.color : '#CBD5E1' }}
+                  />
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="site-dossier-actions">
           <a
@@ -281,11 +292,14 @@ export default function SiteDossier({
       {/* 2-Column Unified Synthesis Body */}
       {!collapsed && (
         <div className="site-dossier-body">
-          {/* LEFT COLUMN: Ochoa Score + 4-Pillar SVG + Motif + Decoded Plain-English Structure */}
+          {/* LEFT COLUMN: Ochoa Score + Unified 2x2 4-Pillar Evidence Grid + 15-mer Motif */}
           <div className="site-dossier-left">
-            <div className="flex-between" style={{ marginBottom: 8 }}>
+            <div className="flex-between" style={{ marginBottom: 10 }}>
               <div>
-                <div className="text-xs text-subtle" style={{ textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600 }}>
+                <div
+                  className="text-xs text-subtle"
+                  style={{ textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600 }}
+                >
                   Ochoa Functional Score
                 </div>
                 <div className="flex-row" style={{ gap: 8, marginTop: 2 }}>
@@ -313,85 +327,96 @@ export default function SiteDossier({
               )}
             </div>
 
-            {/* 4-Pillar Compact Numeric Summary (no bulky bar plot) */}
-            <div className="dossier-pillars-grid" aria-label="4-Pillar Functional Score Breakdown">
+            {/* Unified 2x2 4-Pillar Breakdown with Decoded Plain-English Evidence */}
+            <div
+              className="dossier-pillars-2x2"
+              aria-label="4-Pillar Functional Score and Evidence Breakdown"
+            >
               {PILLARS.map((p) => {
                 const val = site[p.key];
                 const num =
                   val !== null && val !== undefined ? Math.max(0, Math.min(1, Number(val))) : null;
+
+                let evidenceNode = null;
+                if (p.key === 'pillar_ms') {
+                  evidenceNode = (
+                    <span>
+                      {formatNumber(site.spectral_counts)} spectra ·{' '}
+                      {formatNumber(site.biological_samples)} samples
+                    </span>
+                  );
+                } else if (p.key === 'pillar_evolution') {
+                  const hasAge = site.w0_mya !== null && site.w0_mya !== undefined;
+                  const hasSift = site.sift_min !== null && site.sift_min !== undefined;
+                  const isIntolerant = hasSift && Number(site.sift_min) < 0.05;
+                  evidenceNode = (
+                    <span title="Ortholog conservation age (MYA) and SIFT min substitution tolerance (< 0.05 indicates likely deleterious mutations)">
+                      {hasAge ? `${Math.round(site.w0_mya)} MYA` : '—'}
+                      {site.w0_ancestor_name ? ` (${site.w0_ancestor_name})` : ''}
+                      {' · '}
+                      SIFT {formatScore(site.sift_min, 2)}
+                      {isIntolerant && (
+                        <span style={{ color: '#B91C1C', fontWeight: 600 }}> (Intol.)</span>
+                      )}
+                    </span>
+                  );
+                } else if (p.key === 'pillar_structure') {
+                  const structParts = [site.disorderLabel, site.exposureLabel, site.ssLabel].filter(
+                    Boolean
+                  );
+                  evidenceNode = (
+                    <>
+                      <span>{structParts.join(' · ') || '—'}</span>
+                      {site.domain_uniprot && (
+                        <span className="dossier-pillar-subline">{site.domain_uniprot}</span>
+                      )}
+                    </>
+                  );
+                } else if (p.key === 'pillar_regulation') {
+                  const regParts = [];
+                  if (site.is_known_psp) regParts.push('PSP Known');
+                  if (site.is_hotspot) regParts.push('Hotspot');
+                  const kinCount = site.curatedKinases?.length || 0;
+                  if (kinCount > 0) {
+                    regParts.push(`${kinCount} curated kinase${kinCount > 1 ? 's' : ''}`);
+                  }
+                  if (
+                    site.adj_ptms_w21 !== null &&
+                    site.adj_ptms_w21 !== undefined &&
+                    Number(site.adj_ptms_w21) > 0
+                  ) {
+                    regParts.push(`${formatNumber(site.adj_ptms_w21)} adj. PTMs`);
+                  }
+                  evidenceNode = <span>{regParts.join(' · ') || 'No curated flags'}</span>;
+                }
+
                 return (
                   <div
                     key={p.key}
-                    className="dossier-pillar-cell"
+                    className="dossier-pillar-tile"
                     title={`${p.label}: ${num !== null ? num.toFixed(3) : 'N/A'} — ${p.desc}`}
                   >
-                    <span className="dossier-pillar-lbl">{p.label}</span>
-                    <span
-                      className="mono dossier-pillar-val"
-                      style={{ color: num !== null ? p.color : '#94A3B8' }}
-                    >
-                      {num !== null ? num.toFixed(2) : '—'}
-                    </span>
+                    <div className="dossier-pillar-tile-top">
+                      <span className="dossier-pillar-lbl">{p.label}</span>
+                      <span
+                        className="mono dossier-pillar-val"
+                        style={{ color: num !== null ? p.color : '#94A3B8' }}
+                      >
+                        {num !== null ? num.toFixed(2) : '—'}
+                      </span>
+                    </div>
+                    <div className="dossier-pillar-evidence">{evidenceNode}</div>
                   </div>
                 );
               })}
             </div>
 
             {/* 15-mer Sequence Motif */}
-            <div style={{ marginBottom: 10 }}>
+            <div>
               <div className="text-xs text-subtle" style={{ marginBottom: 4 }}>
                 15-mer Sequence Window (±7 aa)
               </div>
               <SequenceMotif seq={site.surrounding_seq} residue={site.residue} />
-            </div>
-
-            {/* Decoded Plain-English Annotations */}
-            <div className="dossier-kv-grid">
-              <div className="dossier-kv">
-                <span className="dossier-kv-lbl">Structure</span>
-                <span className="dossier-kv-val">
-                  {[site.disorderLabel, site.exposureLabel, site.ssLabel]
-                    .filter(Boolean)
-                    .join(' · ') || '—'}
-                </span>
-              </div>
-              <div className="dossier-kv">
-                <span className="dossier-kv-lbl">Conservation</span>
-                <span className="dossier-kv-val">
-                  {site.w0_mya !== null && site.w0_mya !== undefined
-                    ? `${Math.round(site.w0_mya)} MYA`
-                    : '—'}
-                  {site.w0_ancestor_name ? (
-                    <span className="text-xs text-subtle" style={{ fontWeight: 400 }}>
-                      {' '}
-                      ({site.w0_ancestor_name})
-                    </span>
-                  ) : null}
-                </span>
-              </div>
-              <div className="dossier-kv">
-                <span className="dossier-kv-lbl">MS Proteomics</span>
-                <span className="dossier-kv-val">
-                  {formatNumber(site.spectral_counts)} spectra ·{' '}
-                  {formatNumber(site.biological_samples)} samples
-                </span>
-              </div>
-              <div
-                className="dossier-kv"
-                title="SIFT min score predicts amino acid substitution intolerance: values < 0.05 indicate mutations at this site are likely deleterious."
-              >
-                <span className="dossier-kv-lbl">
-                  SIFT Min <Info size={10} style={{ verticalAlign: 'middle' }} />
-                </span>
-                <span className="dossier-kv-val">
-                  {formatScore(site.sift_min, 2)}
-                  {site.sift_min !== null && site.sift_min !== undefined && Number(site.sift_min) < 0.05 && (
-                    <span className="text-xs" style={{ color: '#B91C1C', marginLeft: 4 }}>
-                      (Intolerant)
-                    </span>
-                  )}
-                </span>
-              </div>
             </div>
           </div>
 
@@ -437,8 +462,22 @@ export default function SiteDossier({
                         <span className="mono text-xs" style={{ minWidth: 34, textAlign: 'right' }}>
                           {cf ? score.toFixed(2) : '—'}
                         </span>
-                        {isHc && <span className="dossier-mini-badge dossier-mini-badge--teal">HC</span>}
-                        {isPsp && <span className="dossier-mini-badge dossier-mini-badge--blue">PSP</span>}
+                        {isHc && (
+                          <span
+                            className="dossier-mini-badge dossier-mini-badge--teal"
+                            title="High-Confidence cellular function prediction (FPR < 5%, van Gerwen et al. 2026)"
+                          >
+                            HC
+                          </span>
+                        )}
+                        {isPsp && (
+                          <span
+                            className="dossier-mini-badge dossier-mini-badge--blue"
+                            title="Known regulatory annotation in PhosphoSitePlus"
+                          >
+                            PSP
+                          </span>
+                        )}
                       </div>
                     );
                   })}
@@ -476,6 +515,7 @@ export default function SiteDossier({
                             fontWeight: 700,
                             color: isStab ? 'var(--bio-stabilizing)' : 'var(--bio-destabilizing)',
                           }}
+                          title={isStab ? 'Stabilizing (β > 0)' : 'Destabilizing (β < 0)'}
                         >
                           {isStab ? '↑' : '↓'}
                         </span>
@@ -489,7 +529,10 @@ export default function SiteDossier({
                         ) : (
                           <strong>{p.gene_y}</strong>
                         )}
-                        <span className="mono text-xs text-muted">
+                        <span
+                          className="mono text-xs text-muted"
+                          title="Regression effect size (β): positive = stabilizing, negative = destabilizing (Ogata et al. 2026)"
+                        >
                           β={Number(p.beta) > 0 ? '+' : ''}
                           {Number(p.beta).toFixed(2)}
                         </span>
@@ -535,11 +578,11 @@ export default function SiteDossier({
               {/* AlphaFold Kinome exact-site block (zero silent fallback!) */}
               {site.residue === 'Y' ? (
                 <div className="text-xs text-muted" style={{ marginBottom: 6 }}>
-                  Phosphotyrosine (pY) — AlphaFold Kinome covers S/T sites only.
+                  Phosphotyrosine (pY) — AF-Kinome covers S/T sites only.
                 </div>
               ) : afkProteinLoading ? (
                 <div className="text-xs text-subtle" style={{ marginBottom: 6 }}>
-                  Loading AlphaFold Kinome predictions…
+                  Loading AF-Kinome predictions…
                 </div>
               ) : afk ? (
                 <div style={{ marginBottom: 6 }}>
@@ -551,8 +594,9 @@ export default function SiteDossier({
                         border: `1px solid ${afkTierMeta.border}`,
                         color: afkTierMeta.color,
                       }}
+                      title="Expected True Discoveries in Top 10 (AlphaFold Kinome site-level confidence)"
                     >
-                      ETD@10 {afk.etd10.toFixed(2)} · {afkTierMeta.label}
+                      AF-Kinome · ETD@10 {afk.etd10.toFixed(2)} · {afkTierMeta.label}
                     </span>
                   </div>
                   <div className="dossier-kin-list">
@@ -580,7 +624,10 @@ export default function SiteDossier({
                           >
                             {k.kinase_name || k.kinase_accession}
                           </Link>
-                          <span className="mono text-xs text-muted">
+                          <span
+                            className="mono text-xs text-muted"
+                            title="Calibrated AlphaFold Kinome kinase–substrate catalytic probability P(k,s)"
+                          >
                             {Number(k.score || 0).toFixed(2)}
                           </span>
                           {isCurated && (
@@ -595,7 +642,7 @@ export default function SiteDossier({
                 </div>
               ) : (
                 <div className="text-xs text-subtle" style={{ marginBottom: 6 }}>
-                  No AlphaFold Kinome prediction for {siteLabel}.
+                  No AF-Kinome prediction for {siteLabel}.
                 </div>
               )}
 
@@ -758,16 +805,23 @@ export default function SiteDossier({
                     </span>
                     {exactVariants.length > 0 ? (
                       <span className="flex-row flex-wrap" style={{ gap: 4, display: 'inline-flex' }}>
-                        {exactVariants.slice(0, 3).map((v, i) => (
-                          <span
-                            key={v.id || i}
-                            className="tag tag-red mono"
-                            title={v.disease_name || v.clinical_significance}
-                          >
-                            {v.aa_change || `${v.ref_aa || ''}${v.position}${v.alt_aa || ''}`} (
-                            {v.clinical_significance || 'US'})
-                          </span>
-                        ))}
+                        {exactVariants.slice(0, 3).map((v, i) => {
+                          const sigCode = v.clinical_significance || 'US';
+                          const sigHint =
+                            String(sigCode).toUpperCase() === 'LP/P'
+                              ? 'Likely Pathogenic / Pathogenic (UniProt humsavar)'
+                              : sigCode;
+                          return (
+                            <span
+                              key={v.id || i}
+                              className="tag tag-red mono"
+                              title={v.disease_name ? `${v.disease_name} · ${sigHint}` : sigHint}
+                            >
+                              {v.aa_change || `${v.ref_aa || ''}${v.position}${v.alt_aa || ''}`} (
+                              {sigCode})
+                            </span>
+                          );
+                        })}
                       </span>
                     ) : (
                       <span className="text-xs text-subtle">None</span>
@@ -782,16 +836,19 @@ export default function SiteDossier({
                       <span className="flex-row flex-wrap" style={{ gap: 4, display: 'inline-flex' }}>
                         {flankingVariants.slice(0, 4).map((v, i) => {
                           const dist =
-                            v.distance_to_site !== null && v.distance_to_site !== undefined
-                              ? Number(v.distance_to_site)
+                            v.rel_distance !== null && v.rel_distance !== undefined
+                              ? Number(v.rel_distance)
                               : Number(v.position) - Number(site.position);
                           const isPath =
                             String(v.clinical_significance || '').toUpperCase() === 'LP/P';
+                          const sigHint = isPath
+                            ? 'Likely Pathogenic / Pathogenic (UniProt humsavar)'
+                            : v.clinical_significance || 'US';
                           return (
                             <span
                               key={v.id || i}
                               className={`tag mono ${isPath ? 'tag-amber' : 'tag-muted'}`}
-                              title={v.disease_name || v.clinical_significance}
+                              title={v.disease_name ? `${v.disease_name} · ${sigHint}` : sigHint}
                             >
                               {v.aa_change || `${v.ref_aa || ''}${v.position}${v.alt_aa || ''}`} (
                               {dist > 0 ? `+${dist}` : dist})

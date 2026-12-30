@@ -18,6 +18,7 @@ import {
   formatScore,
 } from '../api';
 import { ScoreBar } from './ScoreBadge';
+import SiteContextBanner from './SiteContextBanner';
 
 function parsePmids(raw) {
   return String(raw || '')
@@ -432,6 +433,7 @@ export default function KinaseSignalingTab({
   // Curated upstream filters (default to selected site only)
   const [curatedLicenseFilter, setCuratedLicenseFilter] = useState('all'); // all | permissive
   const [curatedSelectedSiteOnly, setCuratedSelectedSiteOnly] = useState(true);
+  const [showAllAfkPills, setShowAllAfkPills] = useState(false);
 
   // --- Downstream State (Known Curated Substrates) ---
   const [subSearch, setSubSearch] = useState('');
@@ -880,146 +882,62 @@ export default function KinaseSignalingTab({
               </div>
             ) : (
               <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {/* 1. Protein-wide 5-Tier Summary Strip */}
-                <div className="afk-tier-strip">
-                  {AFK_TRUST_TIERS.map((tier) => (
-                    <div key={tier.key} className="afk-tier-cell" title={tier.desc}>
-                      <div className="flex-between" style={{ gap: 6 }}>
-                        <span className="afk-tier-dot" style={{ background: tier.color }} />
-                        <span
-                          className="mono"
-                          style={{
-                            fontWeight: 700,
-                            fontSize: '1.05rem',
-                            color: 'var(--ink-primary)',
-                          }}
-                        >
-                          {afkTierCounts[tier.key]}
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          fontSize: '0.75rem',
-                          fontWeight: 600,
-                          color: tier.color,
-                          marginTop: 2,
-                        }}
-                      >
-                        {tier.label}
-                      </div>
-                      <div
-                        className="mono"
-                        style={{ fontSize: '0.68rem', color: 'var(--ink-subtle)' }}
-                      >
-                        ETD@10 {tier.range}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* 2. Quick Site Selector Pills (only sites present on protein are selectable) */}
-                <div>
-                  <div className="text-xs text-muted" style={{ marginBottom: 6, fontWeight: 600 }}>
-                    S/T sites with AlphaFold Kinome predictions (ordered by ETD@10 confidence):
-                  </div>
-                  <div className="afk-site-pills">
-                    {sortedAfkSites.slice(0, 36).map((r) => {
-                      const pos = Number(r.unp_residue_number);
-                      const matchedSite = siteByPos.get(pos);
-                      const isSel = selectedSite && Number(selectedSite.position) === pos;
-                      const tMeta = getAfkTierMeta(r.confidence_classification);
-                      return (
-                        <button
-                          key={pos}
-                          type="button"
-                          className={`afk-site-pill ${isSel ? 'active' : ''}`}
-                          onClick={() => handleSelectAfkPill(pos)}
-                          disabled={!matchedSite}
-                          title={
-                            matchedSite
-                              ? `${r.unp_residue_name}${pos} — ETD@10 ${Number(
-                                  r.site_prediction_confidence || 0
-                                ).toFixed(2)} (${tMeta.label})`
-                              : `${r.unp_residue_name}${pos} (not in Ochoa site list)`
-                          }
-                        >
-                          <span
-                            className="afk-tier-dot"
-                            style={{ background: tMeta.color, width: 7, height: 7 }}
-                          />
-                          <span className="mono">
-                            {r.unp_residue_name}
-                            {pos}
-                          </span>
-                          <span className="mono text-xs" style={{ opacity: 0.72 }}>
-                            {Number(r.site_prediction_confidence || 0).toFixed(1)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    {sortedAfkSites.length > 36 && (
-                      <span
-                        className="text-xs text-subtle"
-                        style={{ alignSelf: 'center', marginLeft: 4 }}
-                      >
-                        +{sortedAfkSites.length - 36} more sites
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* 3. Explicit Empty State OR Selected S/T Site ETD@10 Banner + Top 15 Chart */}
+                {/* 1. Selected Site ETD@10 Banner / pY or Missing-Site Context Banner (immediately visible at top!) */}
                 {isSelectedTyrosine ? (
-                  <div className="afk-callout afk-callout--info">
-                    <Info size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-                    <div>
-                      <strong>
-                        Selected site {selectedSite.residue}
-                        {selectedSite.position} is a Phosphotyrosine (pY).
-                      </strong>{' '}
-                      AlphaFold Kinome currently covers <strong>Serine/Threonine (S/T)</strong>{' '}
-                      phosphosites across 372 active human S/T kinases. Curated experimental
-                      kinases &amp; phosphatases below cover all S/T/Y residues — or jump to a
-                      predicted S/T site above.
-                    </div>
-                  </div>
+                  <SiteContextBanner
+                    message={
+                      <>
+                        Selected site{' '}
+                        <strong className="mono">
+                          {geneLabel} {selectedSite.residue}
+                          {selectedSite.position}
+                        </strong>{' '}
+                        is a Phosphotyrosine (pY) — AlphaFold Kinome covers{' '}
+                        <strong>Serine/Threonine (S/T)</strong> sites only. Curated experimental
+                        kinases below cover all S/T/Y residues.
+                      </>
+                    }
+                    jumpSites={sortedAfkSites
+                      .filter((r) => siteByPos.has(Number(r.unp_residue_number)))
+                      .slice(0, 4)
+                      .map((r) => {
+                        const pos = Number(r.unp_residue_number);
+                        return {
+                          site: siteByPos.get(pos),
+                          label: `${r.unp_residue_name}${pos}`,
+                          detail: `ETD ${Number(r.site_prediction_confidence || 0).toFixed(2)}`,
+                        };
+                      })}
+                    onSelectSite={onSelectSite}
+                  />
                 ) : !activeAfkSite ? (
-                  <div className="afk-callout afk-callout--caution">
-                    <Info size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-                    <div>
-                      <strong>
+                  <SiteContextBanner
+                    tone="caution"
+                    message={
+                      <>
                         No AlphaFold Kinome prediction is available for{' '}
-                        {selectedSite
-                          ? `${selectedSite.residue}${selectedSite.position}`
-                          : 'the selected site'}
-                        .
-                      </strong>{' '}
-                      {sortedAfkSites.some((r) => siteByPos.has(Number(r.unp_residue_number))) && (
-                        <>
-                          Jump to a top-scoring predicted site on {geneLabel}:{' '}
-                          <span className="flex-row flex-wrap" style={{ gap: 6, marginTop: 6 }}>
-                            {sortedAfkSites
-                              .filter((r) => siteByPos.has(Number(r.unp_residue_number)))
-                              .slice(0, 5)
-                              .map((r) => {
-                                const pos = Number(r.unp_residue_number);
-                                return (
-                                  <button
-                                    key={pos}
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() => handleSelectAfkPill(pos)}
-                                  >
-                                    {r.unp_residue_name}
-                                    {pos} (ETD {Number(r.site_prediction_confidence || 0).toFixed(2)})
-                                  </button>
-                                );
-                              })}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
+                        <strong className="mono">
+                          {selectedSite
+                            ? `${geneLabel} ${selectedSite.residue}${selectedSite.position}`
+                            : 'the selected site'}
+                        </strong>{' '}
+                        — showing <strong>{afkResults.length}</strong> predicted S/T site
+                        {afkResults.length === 1 ? '' : 's'} on {geneLabel} below.
+                      </>
+                    }
+                    jumpSites={sortedAfkSites
+                      .filter((r) => siteByPos.has(Number(r.unp_residue_number)))
+                      .slice(0, 4)
+                      .map((r) => {
+                        const pos = Number(r.unp_residue_number);
+                        return {
+                          site: siteByPos.get(pos),
+                          label: `${r.unp_residue_name}${pos}`,
+                          detail: `ETD ${Number(r.site_prediction_confidence || 0).toFixed(2)}`,
+                        };
+                      })}
+                    onSelectSite={onSelectSite}
+                  />
                 ) : (
                   <>
                     {/* ETD@10 Trust Tier Banner */}
@@ -1054,7 +972,11 @@ export default function KinaseSignalingTab({
                           >
                             {activeTierMeta.label} Confidence
                           </span>
-                          <span className="mono text-sm" style={{ color: 'var(--ink-secondary)' }}>
+                          <span
+                            className="mono text-sm"
+                            style={{ color: 'var(--ink-secondary)' }}
+                            title="Expected True Discoveries in Top 10 (AlphaFold Kinome site-level confidence)"
+                          >
                             ETD@10 ={' '}
                             <strong>
                               {Number(activeAfkSite.site_prediction_confidence || 0).toFixed(2)}
@@ -1077,7 +999,9 @@ export default function KinaseSignalingTab({
                             <span
                               className="tag tag-muted"
                               title={`Curated kinases for ${activeAfkSite.unp_residue_name}${activeAfkSite.unp_residue_number}: ${curatedAfkOverlap.outsideTop15
-                                .map((m) => (m.rank ? `${m.name} (AFK #${m.rank})` : `${m.name} (not in AFK)`))
+                                .map((m) =>
+                                  m.rank ? `${m.name} (AF-Kinome #${m.rank})` : `${m.name} (not in AF-Kinome)`
+                                )
                                 .join(', ')}`}
                             >
                               Curated on {activeAfkSite.unp_residue_name}
@@ -1145,6 +1069,99 @@ export default function KinaseSignalingTab({
                   </>
                 )}
 
+                {/* 2. Quick Site Selector Pills (capped to 12 with Show all toggle) */}
+                <div>
+                  <div className="flex-between flex-wrap" style={{ gap: 8, marginBottom: 6 }}>
+                    <div className="text-xs text-muted" style={{ fontWeight: 600 }}>
+                      S/T sites with AlphaFold Kinome predictions (ordered by ETD@10 confidence):
+                    </div>
+                    {sortedAfkSites.length > 12 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => setShowAllAfkPills((v) => !v)}
+                      >
+                        {showAllAfkPills
+                          ? 'Show fewer'
+                          : `Show all ${sortedAfkSites.length} sites`}
+                      </button>
+                    )}
+                  </div>
+                  <div className="afk-site-pills">
+                    {(showAllAfkPills ? sortedAfkSites : sortedAfkSites.slice(0, 12)).map((r) => {
+                      const pos = Number(r.unp_residue_number);
+                      const matchedSite = siteByPos.get(pos);
+                      const isSel = selectedSite && Number(selectedSite.position) === pos;
+                      const tMeta = getAfkTierMeta(r.confidence_classification);
+                      return (
+                        <button
+                          key={pos}
+                          type="button"
+                          className={`afk-site-pill ${isSel ? 'active' : ''}`}
+                          onClick={() => handleSelectAfkPill(pos)}
+                          disabled={!matchedSite}
+                          title={
+                            matchedSite
+                              ? `${r.unp_residue_name}${pos} — ETD@10 ${Number(
+                                  r.site_prediction_confidence || 0
+                                ).toFixed(2)} (${tMeta.label})`
+                              : `${r.unp_residue_name}${pos} (not in Ochoa site list)`
+                          }
+                        >
+                          <span
+                            className="afk-tier-dot"
+                            style={{ background: tMeta.color, width: 7, height: 7 }}
+                          />
+                          <span className="mono">
+                            {r.unp_residue_name}
+                            {pos}
+                          </span>
+                          <span className="mono text-xs" style={{ opacity: 0.72 }}>
+                            {Number(r.site_prediction_confidence || 0).toFixed(1)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Protein-wide 5-Tier Summary Strip */}
+                <div className="afk-tier-strip">
+                  {AFK_TRUST_TIERS.map((tier) => (
+                    <div key={tier.key} className="afk-tier-cell" title={tier.desc}>
+                      <div className="flex-between" style={{ gap: 6 }}>
+                        <span className="afk-tier-dot" style={{ background: tier.color }} />
+                        <span
+                          className="mono"
+                          style={{
+                            fontWeight: 700,
+                            fontSize: '1.05rem',
+                            color: 'var(--ink-primary)',
+                          }}
+                        >
+                          {afkTierCounts[tier.key]}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          color: tier.color,
+                          marginTop: 2,
+                        }}
+                      >
+                        {tier.label}
+                      </div>
+                      <div
+                        className="mono"
+                        style={{ fontSize: '0.68rem', color: 'var(--ink-subtle)' }}
+                      >
+                        ETD@10 {tier.range}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
                 <div className="afk-license-note">
                   <strong>Interpretation &amp; Attribution:</strong> AlphaFold Kinome predicts{' '}
                   <em>in vitro</em> 3D catalytic compatibility for monomeric, unprimed substrates
@@ -1174,8 +1191,7 @@ export default function KinaseSignalingTab({
                 </div>
                 <div className="panel-subtitle">
                   License-audited experimental literature edges from OmniPath Clean Tier 2, Live
-                  SIGNOR (CC-BY 4.0), and UniProtKB <span className="mono">ft_mod_res</span>{' '}
-                  (CC-BY 4.0)
+                  SIGNOR (CC-BY 4.0), and UniProtKB modified-residue curation (CC-BY 4.0)
                 </div>
               </div>
 

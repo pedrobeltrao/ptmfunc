@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CELLULAR_PROCESSES, formatScore } from '../api';
+import SiteContextBanner from './SiteContextBanner';
 
 export default function CellularFunctionTab({
+  geneName = '',
   sites = [],
   cellularFunctions = [],
   selectedSite,
@@ -10,8 +12,8 @@ export default function CellularFunctionTab({
 }) {
   const [onlyHc, setOnlyHc] = useState(false);
 
-  // Group predictions by site_id
-  const rows = useMemo(() => {
+  // Group predictions by site_id (unfiltered)
+  const allRows = useMemo(() => {
     const bySite = new Map();
     const siteLookup = new Map(sites.map((s) => [s.site_id, s]));
 
@@ -37,13 +39,36 @@ export default function CellularFunctionTab({
       if (cf.is_psp_known) entry.hasPsp = true;
     });
 
-    let list = Array.from(bySite.values());
-    if (onlyHc) {
-      list = list.filter((r) => r.hasHc || r.hasPsp);
-    }
-    list.sort((a, b) => a.position - b.position);
-    return list;
-  }, [cellularFunctions, sites, onlyHc]);
+    return Array.from(bySite.values()).sort((a, b) => a.position - b.position);
+  }, [cellularFunctions, sites]);
+
+  const rows = useMemo(() => {
+    if (!onlyHc) return allRows;
+    return allRows.filter((r) => r.hasHc || r.hasPsp);
+  }, [allRows, onlyHc]);
+
+  const selectedInAll = useMemo(
+    () => Boolean(selectedSite && allRows.some((r) => r.site_id === selectedSite.site_id)),
+    [allRows, selectedSite]
+  );
+
+  const selectedInVisible = useMemo(
+    () => Boolean(selectedSite && rows.some((r) => r.site_id === selectedSite.site_id)),
+    [rows, selectedSite]
+  );
+
+  const jumpSites = useMemo(() => {
+    const pool = rows.length > 0 ? rows : allRows;
+    return [...pool]
+      .filter((r) => r.siteObj && (!selectedSite || r.site_id !== selectedSite.site_id))
+      .sort((a, b) => (b.hasHc ? 1 : 0) - (a.hasHc ? 1 : 0) || b.maxScore - a.maxScore)
+      .slice(0, 4)
+      .map((r) => ({
+        site: r.siteObj,
+        label: `${r.residue}${r.position}`,
+        detail: r.hasHc ? 'HC' : r.maxScore >= 0 ? r.maxScore.toFixed(2) : '',
+      }));
+  }, [rows, allRows, selectedSite]);
 
   // Top sites for grouped SVG profile — ALWAYS include selectedSite if it has predictions!
   const chartRows = useMemo(() => {
@@ -79,8 +104,54 @@ export default function CellularFunctionTab({
     );
   }
 
+  const geneLabel = geneName || 'this protein';
+  const genePrefix = geneName ? `${geneName} ` : '';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {selectedSite && !selectedInVisible && (
+        <SiteContextBanner
+          message={
+            selectedInAll && onlyHc ? (
+              <>
+                <strong className="mono">
+                  {genePrefix}
+                  {selectedSite.residue}
+                  {selectedSite.position}
+                </strong>{' '}
+                is hidden by the High-Confidence / PSP filter — showing{' '}
+                <strong>{rows.length}</strong> High-Confidence site{rows.length === 1 ? '' : 's'} on{' '}
+                {geneLabel} below.
+              </>
+            ) : (
+              <>
+                No cellular function predictions for{' '}
+                <strong className="mono">
+                  {genePrefix}
+                  {selectedSite.residue}
+                  {selectedSite.position}
+                </strong>{' '}
+                — showing <strong>{rows.length}</strong> scored site{rows.length === 1 ? '' : 's'}{' '}
+                on {geneLabel} below.
+              </>
+            )
+          }
+          jumpSites={jumpSites}
+          onSelectSite={onSelectSite}
+          action={
+            selectedInAll && onlyHc ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setOnlyHc(false)}
+              >
+                Show all {allRows.length} scored sites
+              </button>
+            ) : null
+          }
+        />
+      )}
+
       {/* Grouped Profile SVG comparing top sites across 6 cellular processes */}
       {chartRows.length > 0 && (
         <div className="panel">

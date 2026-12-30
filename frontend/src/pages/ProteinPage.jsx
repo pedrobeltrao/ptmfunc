@@ -517,11 +517,11 @@ export default function ProteinPage() {
               {tabBadge(
                 kinSiteHasData || isKinase,
                 kinSiteCurated > 0
-                  ? `${kinSiteCurated}${kinSiteHasAfk ? ' + AFK' : ''}`
+                  ? `${kinSiteCurated}${kinSiteHasAfk ? ' + AF-Kinome' : ''}`
                   : kinSiteHasAfk
-                  ? 'AFK'
+                  ? 'AF-Kinome'
                   : `${knownSubstrates.length} sub`,
-                kinProtCount || (afkProtein?.results?.length ? 'AFK' : 0),
+                kinProtCount || (afkProtein?.results?.length ? 'AF-Kinome' : 0),
                 'kinase signaling'
               )}
             </button>
@@ -561,6 +561,7 @@ export default function ProteinPage() {
       {/* Tab 2: Cellular Functions (van Gerwen 2026) */}
       {activeTab === 'cellfunc' && (
         <CellularFunctionTab
+          geneName={protein.gene_name || protein.uniprot}
           sites={enrichedSites}
           cellularFunctions={cellularFunctions}
           selectedSite={selectedSite}
@@ -571,6 +572,7 @@ export default function ProteinPage() {
       {/* Tab 3: Protein Interactions (Ogata 2026) */}
       {activeTab === 'ppi' && (
         <PpiTab
+          geneName={protein.gene_name || protein.uniprot}
           ppiRegulations={ppiRegulations}
           partnerInPpi={partnerInPpi}
           sites={enrichedSites}
@@ -584,11 +586,11 @@ export default function ProteinPage() {
       {activeTab === 'regulation' && (
         <RegulationTab
           uniprot={protein.uniprot}
+          geneName={protein.gene_name || protein.uniprot}
           sites={enrichedSites}
           signatures={signatures}
           selectedSite={selectedSite}
           onSelectSite={handleSelectSite}
-          onSelectTab={handleSelectTab}
           protReg={protReg}
           protRegLoading={protRegLoading}
           protRegError={protRegError}
@@ -618,6 +620,7 @@ export default function ProteinPage() {
       {activeTab === 'variants' && (
         <VariantsTab
           uniprot={protein.uniprot}
+          geneName={protein.gene_name || protein.uniprot}
           sites={enrichedSites}
           variants={variants}
           selectedSite={selectedSite}

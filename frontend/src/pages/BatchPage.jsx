@@ -116,11 +116,22 @@ function formatPpiDirArrows(flags) {
   return { arrows: '', title: 'View regulated PPIs' };
 }
 
+function formatPpiDirectionLabel(flags) {
+  const f = Number(flags) || 0;
+  const stab = (f & 1) !== 0;
+  const destab = (f & 2) !== 0;
+  if (stab && destab) return 'mixed';
+  if (stab) return 'stabilizing';
+  if (destab) return 'destabilizing';
+  return 'none';
+}
+
 export default function BatchPage() {
   const [inputText, setInputText] = useState(() => readStorageString(STORAGE_INPUT_KEY, ''));
   const [result, setResult] = useState(() => readStorageJson(STORAGE_RESULT_KEY, null));
   const [sortBy, setSortBy] = useState('functional_score');
   const [sortDir, setSortDir] = useState('desc');
+  const [kpiFilter, setKpiFilter] = useState(null); // null | 'high' | 'hc' | 'ppi' | 'kinase' | 'variant'
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -154,6 +165,7 @@ export default function BatchPage() {
     try {
       const data = await api.batchLookup(queries);
       setResult(data);
+      setKpiFilter(null);
       setSortBy('functional_score');
       setSortDir('desc');
     } catch (err) {
@@ -166,6 +178,7 @@ export default function BatchPage() {
   const clearSession = () => {
     setInputText('');
     setResult(null);
+    setKpiFilter(null);
     setError(null);
   };
 
@@ -212,7 +225,28 @@ export default function BatchPage() {
   }, [matched, unmatched, result]);
 
   const sortedMatched = useMemo(() => {
-    const arr = [...matched];
+    const filtered = kpiFilter
+      ? matched.filter((s) => {
+          if (kpiFilter === 'high') {
+            return (
+              s.functional_score !== null &&
+              s.functional_score !== undefined &&
+              Number(s.functional_score) >= 0.5
+            );
+          }
+          if (kpiFilter === 'hc') {
+            return Boolean(
+              s.has_hc_cell_func || (s.hc_cell_funcs && String(s.hc_cell_funcs).trim().length > 0)
+            );
+          }
+          if (kpiFilter === 'ppi') return (s.ppi_reg_count ?? 0) > 0;
+          if (kpiFilter === 'kinase') return (s.kinase_count ?? 0) > 0;
+          if (kpiFilter === 'variant') return (s.nearby_pathogenic_variants ?? 0) > 0;
+          return true;
+        })
+      : matched;
+
+    const arr = [...filtered];
     const dir = sortDir === 'asc' ? 1 : -1;
     const isStringCol = sortBy === 'gene_name' || sortBy === 'uniprot';
 
@@ -242,7 +276,7 @@ export default function BatchPage() {
       return (a.position || 0) - (b.position || 0);
     });
     return arr;
-  }, [matched, sortBy, sortDir]);
+  }, [matched, kpiFilter, sortBy, sortDir]);
 
   const toggleSort = (col) => {
     if (sortBy === col) {
@@ -251,6 +285,10 @@ export default function BatchPage() {
       setSortBy(col);
       setSortDir(col === 'gene_name' || col === 'position' ? 'asc' : 'desc');
     }
+  };
+
+  const toggleKpiFilter = (key) => {
+    setKpiFilter((prev) => (prev === key ? null : key));
   };
 
   const downloadJson = () => {
@@ -276,7 +314,7 @@ export default function BatchPage() {
       'spectral_counts',
       'hc_cell_funcs',
       'ppi_reg_count',
-      'ppi_dir_flags',
+      'ppi_direction',
       'kinase_count',
       'is_known_psp',
       'is_hotspot',
@@ -286,7 +324,7 @@ export default function BatchPage() {
     const rows = sortedMatched.map((m) =>
       headers
         .map((h) => {
-          const val = m[h] ?? '';
+          const val = h === 'ppi_direction' ? formatPpiDirectionLabel(m.ppi_dir_flags) : m[h] ?? '';
           const str = String(val).replace(/"/g, '""');
           return `"${str}"`;
         })
@@ -378,7 +416,10 @@ export default function BatchPage() {
             <div className="panel-header">
               <div>
                 <div className="panel-title">
-                  Ranked Batch Results ({formatNumber(matched.length)} matched
+                  Ranked Batch Results (
+                  {kpiFilter
+                    ? `${formatNumber(sortedMatched.length)} of ${formatNumber(matched.length)} matched`
+                    : `${formatNumber(matched.length)} matched`}
                   {unmatched.length > 0 ? `, ${formatNumber(unmatched.length)} unmatched` : ''})
                 </div>
                 {unmatched.length > 0 && (
@@ -388,11 +429,20 @@ export default function BatchPage() {
                 )}
               </div>
               <div className="flex-row">
+                {kpiFilter && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setKpiFilter(null)}
+                  >
+                    Clear Filter
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={downloadCsv}
-                  disabled={matched.length === 0}
+                  disabled={sortedMatched.length === 0}
                 >
                   <Download size={13} /> CSV
                 </button>
@@ -407,40 +457,83 @@ export default function BatchPage() {
               </div>
             </div>
 
-            {/* Compact Batch Summary Strip */}
-            <div className="batch-summary-strip">
-              <div className="batch-summary-item">
-                <div className="batch-summary-val">
-                  {formatNumber(summary.matchedQueries)} / {formatNumber(summary.totalQueries)}
-                </div>
-                <div className="batch-summary-lbl">
-                  Matched Queries ({formatNumber(summary.matchedSites)} sites)
-                </div>
-              </div>
-              <div className="batch-summary-item">
-                <div className="batch-summary-val">{formatNumber(summary.highScoring)}</div>
-                <div className="batch-summary-lbl">High-Scoring (≥ 0.5)</div>
-              </div>
-              <div className="batch-summary-item">
-                <div className="batch-summary-val">{formatNumber(summary.hcCellFunc)}</div>
-                <div className="batch-summary-lbl">High-Conf Cell Func</div>
-              </div>
-              <div className="batch-summary-item">
-                <div className="batch-summary-val">{formatNumber(summary.ppiReg)}</div>
-                <div className="batch-summary-lbl">PPI-Regulating</div>
-              </div>
-              <div className="batch-summary-item">
-                <div className="batch-summary-val">{formatNumber(summary.curatedKinase)}</div>
-                <div className="batch-summary-lbl">Curated Kinase</div>
-              </div>
-              <div className="batch-summary-item">
-                <div className="batch-summary-val">{formatNumber(summary.pathVariant)}</div>
-                <div className="batch-summary-lbl">Pathogenic Variant</div>
-              </div>
+            {/* Interactive Batch Summary Strip (clickable KPI filter toggles) */}
+            <div className="batch-summary-strip" role="group" aria-label="Filter batch results by summary metric">
+              {[
+                {
+                  key: null,
+                  val: `${formatNumber(summary.matchedQueries)} / ${formatNumber(summary.totalQueries)}`,
+                  lbl: `Matched Queries (${formatNumber(summary.matchedSites)} sites)`,
+                  title: 'Show all matched sites',
+                },
+                {
+                  key: 'high',
+                  val: formatNumber(summary.highScoring),
+                  lbl: 'High-Scoring (≥ 0.5)',
+                  title: 'Filter to sites with Functional Score ≥ 0.5 (click again to clear)',
+                },
+                {
+                  key: 'hc',
+                  val: formatNumber(summary.hcCellFunc),
+                  lbl: 'HC Cell Func',
+                  title: 'Filter to High-Confidence (FPR < 5%) cellular function sites (click again to clear)',
+                },
+                {
+                  key: 'ppi',
+                  val: formatNumber(summary.ppiReg),
+                  lbl: 'PPI-Regulating',
+                  title: 'Filter to PPI-regulating phosphosites (click again to clear)',
+                },
+                {
+                  key: 'kinase',
+                  val: formatNumber(summary.curatedKinase),
+                  lbl: 'Curated Kinase',
+                  title: 'Filter to sites with curated upstream kinases (click again to clear)',
+                },
+                {
+                  key: 'variant',
+                  val: formatNumber(summary.pathVariant),
+                  lbl: 'Pathogenic Variant',
+                  title: 'Filter to sites with nearby pathogenic variants (±7 aa, click again to clear)',
+                },
+              ].map((kpi) => {
+                const isActive = kpi.key === null ? kpiFilter === null : kpiFilter === kpi.key;
+                return (
+                  <button
+                    key={kpi.key ?? 'all'}
+                    type="button"
+                    className="batch-summary-item"
+                    aria-pressed={isActive}
+                    title={kpi.title}
+                    onClick={() => (kpi.key === null ? setKpiFilter(null) : toggleKpiFilter(kpi.key))}
+                    style={{
+                      textAlign: 'left',
+                      border: 'none',
+                      cursor: 'pointer',
+                      width: '100%',
+                      transition: 'background 0.15s ease, box-shadow 0.15s ease',
+                      background: isActive ? '#F0FDFA' : 'var(--bg-canvas)',
+                      boxShadow: isActive ? 'inset 0 -2.5px 0 var(--accent-primary)' : 'none',
+                    }}
+                  >
+                    <div
+                      className="batch-summary-val"
+                      style={isActive ? { color: 'var(--accent-primary)' } : undefined}
+                    >
+                      {kpi.val}
+                    </div>
+                    <div className="batch-summary-lbl">{kpi.lbl}</div>
+                  </button>
+                );
+              })}
             </div>
 
             {matched.length === 0 ? (
               <div className="state-box">No matching sites found for the submitted identifiers.</div>
+            ) : sortedMatched.length === 0 ? (
+              <div className="state-box">
+                No matched sites in this batch satisfy the selected summary filter.
+              </div>
             ) : (
               <div className="data-table-wrap">
                 <table className="data-table">

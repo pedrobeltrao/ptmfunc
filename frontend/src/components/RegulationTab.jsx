@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, Sparkles, ArrowRight } from 'lucide-react';
-import { api, formatSci, getAfkTierMeta, kinaseGroupColor } from '../api';
+import { ExternalLink } from 'lucide-react';
+import { api, formatSci } from '../api';
+import SiteContextBanner from './SiteContextBanner';
 
 function extractKinaseFromSignature(sigName) {
   const s = String(sigName || '').trim();
@@ -15,11 +16,11 @@ function extractKinaseFromSignature(sigName) {
 
 export default function RegulationTab({
   uniprot,
+  geneName = '',
   sites = [],
   signatures = [],
   selectedSite,
   onSelectSite,
-  onSelectTab,
   // Hoisted protein-level qPTM regulation from useProteinData
   protReg = null,
   protRegLoading = false,
@@ -137,19 +138,68 @@ export default function RegulationTab({
     return m;
   }, [sites]);
 
-  const curatedKinases = selectedSite?.curatedKinases || [];
-  const afkPred = selectedSite?.afkPrediction || null;
-  const afkTierMeta = afkPred ? getAfkTierMeta(afkPred.tier) : null;
+  const qptmJumpSites = useMemo(() => {
+    const candidates = [];
+    for (const rs of proteinRegSites) {
+      const pos = Number(rs.position ?? rs.pos);
+      const matchSite = siteByPos.get(pos);
+      if (!matchSite) continue;
+      if (selectedSite && Number(selectedSite.position) === pos) continue;
+      const cnt = Number(rs.event_count ?? rs.condition_count ?? rs.count ?? 0);
+      candidates.push({
+        site: matchSite,
+        label: `${matchSite.residue}${pos}`,
+        detail: cnt > 0 ? `(${cnt})` : '',
+        cnt,
+      });
+    }
+    candidates.sort((a, b) => b.cnt - a.cnt);
+    return candidates.slice(0, 4);
+  }, [proteinRegSites, siteByPos, selectedSite]);
+
   const visibleRegPills = showAllQptmPills ? proteinRegSites : proteinRegSites.slice(0, 18);
+  const genePrefix = geneName ? `${geneName} ` : '';
+  const hasFilterMismatch = rawEvents.length > 0 && waterfallBars.length === 0;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {selectedSite && !siteLoading && !siteError && rawEvents.length === 0 && (
+        <SiteContextBanner
+          message={
+            proteinRegSites.length > 0 ? (
+              <>
+                No qPTM 3.0 quantitative regulation events for{' '}
+                <strong className="mono">
+                  {genePrefix}
+                  {selectedSite.residue}
+                  {selectedSite.position}
+                </strong>{' '}
+                — showing <strong>{proteinRegSites.length}</strong> regulated phosphosite
+                {proteinRegSites.length === 1 ? '' : 's'} on {geneName || uniprot} below.
+              </>
+            ) : (
+              <>
+                No qPTM 3.0 quantitative regulation events for{' '}
+                <strong className="mono">
+                  {genePrefix}
+                  {selectedSite.residue}
+                  {selectedSite.position}
+                </strong>
+                .
+              </>
+            )
+          }
+          jumpSites={qptmJumpSites}
+          onSelectSite={onSelectSite}
+        />
+      )}
+
       {/* Protein-level qPTM 3.0 Summary Strip */}
       <div className="panel">
         <div className="panel-header">
           <div>
             <div className="panel-title">
-              qPTM 3.0 Condition-Specific Regulation ({uniprot})
+              qPTM 3.0 Condition-Specific Regulation ({geneName || uniprot})
             </div>
             <div className="panel-subtitle">
               Live quantitative phosphoproteomics across drug perturbations, signaling stimuli,
@@ -262,103 +312,6 @@ export default function RegulationTab({
         </div>
       </div>
 
-      {/* Inline Candidate Upstream Kinases Bridge Strip */}
-      {selectedSite && (
-        <div className="kinase-bridge-strip">
-          <div className="flex-between flex-wrap" style={{ gap: 10 }}>
-            <div className="flex-row flex-wrap" style={{ gap: 8 }}>
-              <span className="text-xs" style={{ fontWeight: 700, color: 'var(--ink-primary)' }}>
-                <Sparkles
-                  size={13}
-                  style={{ color: 'var(--accent-primary)', verticalAlign: '-2px', marginRight: 4 }}
-                />
-                Candidate Upstream Kinases for{' '}
-                <span className="mono" style={{ color: 'var(--accent-primary)' }}>
-                  {selectedSite.residue}
-                  {selectedSite.position}
-                </span>
-                :
-              </span>
-
-              {curatedKinases.slice(0, 4).map((k, idx) => (
-                <Link
-                  key={`cur-${k.enzyme_uniprot}-${idx}`}
-                  to={
-                    k.enzyme_uniprot
-                      ? `/protein/${encodeURIComponent(k.enzyme_uniprot)}?tab=kinases&mode=downstream`
-                      : '#'
-                  }
-                  className="tag tag-teal"
-                  style={{ textDecoration: 'none' }}
-                  title="Curated experimental upstream kinase"
-                >
-                  {k.enzyme_gene || k.enzyme_uniprot}
-                </Link>
-              ))}
-
-              {afkPred && afkPred.kinases?.length > 0 && (
-                <>
-                  <span
-                    className="tag mono"
-                    style={{
-                      background: afkTierMeta.bg,
-                      borderColor: afkTierMeta.border,
-                      color: afkTierMeta.color,
-                    }}
-                    title="AlphaFold Kinome ETD@10 confidence"
-                  >
-                    AFK ETD@10 {afkPred.etd10.toFixed(2)}
-                  </span>
-                  {afkPred.kinases.slice(0, 5).map((k, idx) => (
-                    <Link
-                      key={`afk-${k.kinase_accession}-${idx}`}
-                      to={`/protein/${encodeURIComponent(
-                        k.kinase_accession
-                      )}?tab=kinases&mode=downstream`}
-                      className="btn btn-sm"
-                      style={{ padding: '2px 7px', fontSize: '0.73rem', gap: 4 }}
-                      title={`AlphaFold Kinome predicted kinase — P(k,s) = ${Number(
-                        k.score || 0
-                      ).toFixed(2)}`}
-                    >
-                      <span
-                        className="legend-dot"
-                        style={{
-                          width: 6,
-                          height: 6,
-                          background: kinaseGroupColor(k.kinase_group),
-                          borderRadius: 2,
-                        }}
-                      />
-                      {k.kinase_name || k.kinase_accession}
-                      <span className="mono text-subtle">{Number(k.score || 0).toFixed(2)}</span>
-                    </Link>
-                  ))}
-                </>
-              )}
-
-              {curatedKinases.length === 0 && !afkPred && (
-                <span className="text-xs text-subtle">
-                  {selectedSite.residue === 'Y'
-                    ? 'pY site (no curated kinases; AlphaFold Kinome covers S/T only)'
-                    : 'No curated or AlphaFold Kinome predictions for this site'}
-                </span>
-              )}
-            </div>
-
-            {onSelectTab && (
-              <button
-                type="button"
-                className="dossier-card-link"
-                onClick={() => onSelectTab('kinases', { mode: 'upstream' })}
-              >
-                Kinase Signaling <ArrowRight size={11} />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Site-level Waterfall Bar Plot + Conditions Table */}
       <div className="panel">
         <div className="panel-header">
@@ -402,9 +355,35 @@ export default function RegulationTab({
 
           {!siteLoading && !siteError && waterfallBars.length === 0 && (
             <div className="state-box">
-              <div className="state-box-title">No Quantitative qPTM Events Found</div>
-              No condition-specific regulation records matched this site or filter. Try selecting
-              another phosphosite above.
+              {hasFilterMismatch ? (
+                <>
+                  <div className="state-box-title">No Matching Conditions</div>
+                  None of the {rawEvents.length} qPTM events for{' '}
+                  <strong className="mono">
+                    {selectedSite?.residue}
+                    {selectedSite?.position}
+                  </strong>{' '}
+                  matched &ldquo;{condFilter}&rdquo;.
+                  <div style={{ marginTop: 10 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setCondFilter('')}
+                    >
+                      Clear filter
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="state-box-title">No Quantitative qPTM Events Found</div>
+                  No condition-specific regulation records were reported in qPTM 3.0 for{' '}
+                  <strong className="mono">
+                    {selectedSite ? `${selectedSite.residue}${selectedSite.position}` : 'this site'}
+                  </strong>
+                  . Select another regulated phosphosite above to explore its perturbations.
+                </>
+              )}
             </div>
           )}
 

@@ -353,14 +353,17 @@ export function useProteinData(uniprot) {
       const afkPrediction = afkByPos.get(pos) || null;
 
       // Variants (±7 aa window, exact vs flanking, pathogenic)
-      const nearbyVariants = variants.filter(
-        (v) =>
-          v.nearest_site_id === s.site_id ||
-          (Number.isFinite(Number(v.position)) && Math.abs(Number(v.position) - pos) <= 7)
-      );
-      const exactVariants = nearbyVariants.filter(
-        (v) => Number(v.distance_to_site) === 0 || Number(v.position) === pos
-      );
+      const nearbyVariants = variants
+        .filter(
+          (v) =>
+            v.nearest_site_id === s.site_id ||
+            (Number.isFinite(Number(v.position)) && Math.abs(Number(v.position) - pos) <= 7)
+        )
+        .map((v) => ({
+          ...v,
+          rel_distance: Number.isFinite(Number(v.position)) ? Number(v.position) - pos : null,
+        }));
+      const exactVariants = nearbyVariants.filter((v) => Number(v.position) === pos);
       const pathogenicVariants = nearbyVariants.filter((v) => {
         const sig = String(v.clinical_significance || '').toLowerCase();
         return sig === 'lp/p' || (sig.includes('pathogenic') && !sig.includes('benign'));

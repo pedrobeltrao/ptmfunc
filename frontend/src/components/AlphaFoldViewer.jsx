@@ -37,6 +37,7 @@ export default function AlphaFoldViewer({
   const containerRef = useRef(null);
   const viewerRef = useRef(null);
   const cifLoadedRef = useRef(null);
+  const lastZoomKeyRef = useRef(null);
 
   const [meta, setMeta] = useState(null);
   const [cifText, setCifText] = useState(null);
@@ -45,6 +46,7 @@ export default function AlphaFoldViewer({
   const [colorScheme, setColorScheme] = useState('plddt'); // plddt | ss | slate
   const [showPpiInterfaces, setShowPpiInterfaces] = useState(false);
   const [showVariants, setShowVariants] = useState(false);
+  const [sitePlddt, setSitePlddt] = useState(null);
 
   const hasFocusedPartnerInterface =
     Array.isArray(focusedInterfaceResidues) && focusedInterfaceResidues.length > 0;
@@ -83,6 +85,7 @@ export default function AlphaFoldViewer({
     setError(null);
     setCifText(null);
     setMeta(null);
+    setSitePlddt(null);
 
     async function load() {
       try {
@@ -113,7 +116,17 @@ export default function AlphaFoldViewer({
 
   // Render / update 3Dmol scene
   useEffect(() => {
-    if (!cifText || !containerRef.current) return;
+    if (!cifText) {
+      if (viewerRef.current) {
+        viewerRef.current.clear();
+        viewerRef.current.render();
+      }
+      cifLoadedRef.current = null;
+      lastZoomKeyRef.current = null;
+      setSitePlddt(null);
+      return;
+    }
+    if (!containerRef.current) return;
 
     let attempts = 0;
     let timer = null;
@@ -142,10 +155,25 @@ export default function AlphaFoldViewer({
         viewer.clear();
         viewer.addModel(cifText, 'cif');
         cifLoadedRef.current = uniprot;
+        lastZoomKeyRef.current = null;
       }
 
       viewer.removeAllLabels();
       viewer.removeAllShapes();
+
+      // Read per-site CA pLDDT from loaded 3Dmol model
+      if (selectedSite && selectedSite.position) {
+        const selPos = Number(selectedSite.position);
+        const model = viewer.getModel();
+        const caAtoms = model ? model.selectedAtoms({ resi: selPos, atom: 'CA' }) : [];
+        if (caAtoms && caAtoms.length > 0 && typeof caAtoms[0].b === 'number' && Number.isFinite(caAtoms[0].b)) {
+          setSitePlddt(caAtoms[0].b);
+        } else {
+          setSitePlddt(null);
+        }
+      } else {
+        setSitePlddt(null);
+      }
 
       // Base cartoon style
       if (colorScheme === 'plddt') {
@@ -182,12 +210,12 @@ export default function AlphaFoldViewer({
         );
       }
 
-      // Highlight pathogenic disease variants if toggled
+      // Highlight pathogenic disease variants if toggled (distinct violet to avoid score red collision)
       if (showVariants && pathogenicResidues.length > 0) {
         viewer.addStyle(
           { resi: pathogenicResidues, atom: 'CA' },
           {
-            sphere: { color: '#991B1B', radius: 1.05, opacity: 0.8 },
+            sphere: { color: '#7C3AED', radius: 1.05, opacity: 0.85 },
           }
         );
       }
@@ -203,7 +231,7 @@ export default function AlphaFoldViewer({
           {
             sphere: {
               color: col,
-              radius: isSel ? 1.85 : 1.05,
+              radius: isSel ? 1.65 : 1.05,
             },
           }
         );
@@ -220,22 +248,41 @@ export default function AlphaFoldViewer({
         });
       }
 
-      // Highlight selected site + ±7 aa motif
+      // Highlight selected site + ±7 aa motif (preserving focused partner PPI interface highlights)
+      let motifStart = null;
+      let motifEnd = null;
       if (selectedSite && selectedSite.position) {
         const pos = Number(selectedSite.position);
-        const motifStart = Math.max(1, pos - 7);
-        const motifEnd = pos + 7;
-        viewer.addStyle(
-          { resi: `${motifStart}-${motifEnd}` },
-          {
-            cartoon: { color: '#0F766E', thickness: 0.5 },
+        motifStart = Math.max(1, pos - 7);
+        motifEnd = pos + 7;
+        const focusedSet = hasFocusedPartnerInterface
+          ? new Set(focusedInterfaceResidues.map(Number))
+          : null;
+        const motifResidues = [];
+        for (let r = motifStart; r <= motifEnd; r += 1) {
+          if (!focusedSet || !focusedSet.has(r)) {
+            motifResidues.push(r);
           }
-        );
+        }
+        if (motifResidues.length > 0) {
+          viewer.addStyle(
+            { resi: motifResidues },
+            {
+              cartoon: { color: '#0F766E', thickness: 0.5 },
+            }
+          );
+        }
+        const selColor = scoreColor(selectedSite.functional_score);
         viewer.addStyle(
           { resi: pos },
           {
-            stick: { color: scoreColor(selectedSite.functional_score), radius: 0.25 },
-            sphere: { color: scoreColor(selectedSite.functional_score), radius: 1.65 },
+            stick: { color: selColor, radius: 0.25 },
+          }
+        );
+        viewer.addStyle(
+          { resi: pos, atom: 'CA' },
+          {
+            sphere: { color: selColor, radius: 1.65 },
           }
         );
         viewer.addLabel(
@@ -255,9 +302,22 @@ export default function AlphaFoldViewer({
           },
           { resi: pos, atom: 'CA' }
         );
-        viewer.zoomTo({ resi: `${motifStart}-${motifEnd}` }, 420);
-      } else {
-        viewer.zoomTo({}, 300);
+      }
+
+      // Decouple camera zoomTo from visual toggles: only zoom when target changes
+      const focusedKey = hasFocusedPartnerInterface
+        ? focusedInterfaceResidues.join(',')
+        : '';
+      const zoomKey = `${uniprot}|${selectedSite?.site_id ?? ''}|${focusedKey}`;
+      if (lastZoomKeyRef.current !== zoomKey) {
+        if (selectedSite && selectedSite.position && motifStart !== null && motifEnd !== null) {
+          viewer.zoomTo({ resi: `${motifStart}-${motifEnd}` }, 420);
+        } else if (hasFocusedPartnerInterface) {
+          viewer.zoomTo({ resi: focusedInterfaceResidues }, 420);
+        } else {
+          viewer.zoomTo({}, 300);
+        }
+        lastZoomKeyRef.current = zoomKey;
       }
 
       viewer.render();
@@ -275,6 +335,7 @@ export default function AlphaFoldViewer({
     selectedSite,
     showPpiInterfaces,
     hasFocusedPartnerInterface,
+    focusedInterfaceResidues,
     showVariants,
     activeInterfaceResidues,
     pathogenicResidues,
@@ -287,6 +348,17 @@ export default function AlphaFoldViewer({
       viewerRef.current.render();
     }
   };
+
+  const plddtColor =
+    sitePlddt === null
+      ? null
+      : sitePlddt >= 90
+      ? '#0053D6'
+      : sitePlddt >= 70
+      ? '#0284C7'
+      : sitePlddt >= 50
+      ? '#B45309'
+      : '#EA580C';
 
   return (
     <div className="panel af-viewer-panel">
@@ -395,29 +467,88 @@ export default function AlphaFoldViewer({
             className={`btn btn-sm ${showVariants ? 'btn-active' : ''}`}
             onClick={() => setShowVariants((v) => !v)}
             disabled={pathogenicResidues.length === 0}
-            title="Toggle pathogenic disease variants in 3D"
+            title="Toggle pathogenic disease variants in 3D (violet spheres)"
           >
             <ShieldAlert size={13} />
             Pathogenic Variants ({pathogenicResidues.length})
           </button>
+
+          {sitePlddt !== null && (
+            <span
+              className="tag mono"
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid var(--border-hairline)',
+                color: plddtColor || 'var(--ink-primary)',
+                fontWeight: 600,
+              }}
+              title="AlphaFold per-residue confidence (pLDDT) at the selected phosphosite Cα atom"
+            >
+              Site pLDDT: {sitePlddt.toFixed(1)}
+              {sitePlddt < 50 && (
+                <span
+                  style={{
+                    fontFamily: 'var(--font-sans)',
+                    fontStyle: 'italic',
+                    fontWeight: 500,
+                    marginLeft: 5,
+                    color: '#EA580C',
+                  }}
+                >
+                  IDR / low-confidence loop
+                </span>
+              )}
+            </span>
+          )}
         </div>
 
-        {colorScheme === 'plddt' && (
-          <div className="plddt-legend">
-            <span className="legend-item">
-              <span className="plddt-swatch" style={{ background: '#0053D6' }} /> &gt;90
+        <div className="plddt-legend">
+          {colorScheme === 'plddt' && (
+            <>
+              <span className="legend-item">
+                <span className="plddt-swatch" style={{ background: '#0053D6' }} /> &gt;90
+              </span>
+              <span className="legend-item">
+                <span className="plddt-swatch" style={{ background: '#65CBF3' }} /> 70–90
+              </span>
+              <span className="legend-item">
+                <span className="plddt-swatch" style={{ background: '#FFDB13' }} /> 50–70
+              </span>
+              <span className="legend-item">
+                <span className="plddt-swatch" style={{ background: '#FF7D45' }} /> &lt;50
+              </span>
+            </>
+          )}
+          {colorScheme === 'ss' && (
+            <>
+              <span className="legend-item">
+                <span className="plddt-swatch" style={{ background: '#FF0080' }} /> Helix
+              </span>
+              <span className="legend-item">
+                <span className="plddt-swatch" style={{ background: '#FFC800' }} /> Sheet
+              </span>
+              <span className="legend-item">
+                <span
+                  className="plddt-swatch"
+                  style={{ background: '#E2E8F0', border: '1px solid #94A3B8' }}
+                />{' '}
+                Coil
+              </span>
+            </>
+          )}
+          <span className="legend-item" title="Phosphosite Cα spheres colored by Functional Score">
+            <span className="legend-dot" style={{ background: '#94A3B8' }} />
+            <span className="legend-dot" style={{ background: '#0D9488' }} />
+            <span className="legend-dot" style={{ background: '#D97706' }} />
+            <span className="legend-dot" style={{ background: '#B91C1C' }} />
+            Score
+          </span>
+          {showVariants && pathogenicResidues.length > 0 && (
+            <span className="legend-item" title="Pathogenic / Likely Pathogenic variant Cα spheres">
+              <span className="legend-dot" style={{ background: '#7C3AED' }} /> Variant
             </span>
-            <span className="legend-item">
-              <span className="plddt-swatch" style={{ background: '#65CBF3' }} /> 70–90
-            </span>
-            <span className="legend-item">
-              <span className="plddt-swatch" style={{ background: '#FFDB13' }} /> 50–70
-            </span>
-            <span className="legend-item">
-              <span className="plddt-swatch" style={{ background: '#FF7D45' }} /> &lt;50
-            </span>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

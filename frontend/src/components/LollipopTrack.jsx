@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
-import { scoreColor, formatScore, getAfkTierMeta, PROCESS_MAP } from '../api';
+import { scoreColor, formatScore, getAfkTierMeta, CELLULAR_PROCESSES, PROCESS_MAP } from '../api';
 
 const DOMAIN_PALETTE = [
   '#CBD5E1',
@@ -61,6 +61,24 @@ export default function LollipopTrack({
     100
   );
 
+  // Auto-pan active zoomWindow if selectedSite moves outside it
+  useEffect(() => {
+    if (!selectedSite || selectedSite.position === null || selectedSite.position === undefined) {
+      return;
+    }
+    setZoomWindow((prev) => {
+      if (!prev) return prev;
+      const [start, end] = prev;
+      const pos = Number(selectedSite.position);
+      if (pos >= start && pos <= end) return prev;
+      const curSpan = Math.max(10, end - start);
+      let nextStart = Math.max(1, Math.round(pos - curSpan / 2));
+      let nextEnd = Math.min(seqLen, nextStart + curSpan);
+      nextStart = Math.max(1, nextEnd - curSpan);
+      return [nextStart, nextEnd];
+    });
+  }, [selectedSite?.site_id, selectedSite?.position, seqLen]);
+
   const [winStart, winEnd] = zoomWindow || [1, seqLen];
   const span = Math.max(10, winEnd - winStart);
 
@@ -95,9 +113,12 @@ export default function LollipopTrack({
         getValue: (s) =>
           s.functional_score !== null && s.functional_score !== undefined
             ? Math.max(0, Math.min(1, Number(s.functional_score)))
-            : 0.05,
+            : 0,
         getColor: (s) => scoreColor(s.functional_score),
-        formatVal: (s) => `Score ${formatScore(s.functional_score, 3)}`,
+        formatVal: (s) =>
+          s.functional_score !== null && s.functional_score !== undefined
+            ? `Score ${formatScore(s.functional_score, 3)}`
+            : 'Unscored',
       };
     }
     if (layer === 'evidence') {
@@ -518,9 +539,12 @@ export default function LollipopTrack({
           {/* Phosphosite Lollipops */}
           {filteredSites.map((s) => {
             const x = xScale(s.position);
+            const isUnscored =
+              layer === 'func' &&
+              (s.functional_score === null || s.functional_score === undefined);
             const rawVal = yConfig.getValue(s);
             const frac = yConfig.max > 0 ? Math.max(0, Math.min(1, rawVal / yConfig.max)) : 0;
-            const y = trackY - frac * stemMaxH;
+            const y = isUnscored ? trackY : trackY - frac * stemMaxH;
             const color = yConfig.getColor(s);
             const isSelected = selectedSite && selectedSite.site_id === s.site_id;
             const hasMulti = (s.evidenceCount ?? 0) >= 3;
@@ -539,15 +563,17 @@ export default function LollipopTrack({
                 onMouseLeave={() => setHovered(null)}
               >
                 {/* Stem */}
-                <line
-                  x1={x}
-                  x2={x}
-                  y1={trackY}
-                  y2={y}
-                  stroke={isSelected ? '#0F766E' : color}
-                  strokeWidth={isSelected ? 2 : 1.15}
-                  opacity={isSelected ? 1 : rawVal > 0 ? 0.72 : 0.35}
-                />
+                {!isUnscored && (
+                  <line
+                    x1={x}
+                    x2={x}
+                    y1={trackY}
+                    y2={y}
+                    stroke={isSelected ? '#0F766E' : color}
+                    strokeWidth={isSelected ? 2 : 1.15}
+                    opacity={isSelected ? 1 : rawVal > 0 ? 0.72 : 0.35}
+                  />
+                )}
 
                 {/* High-confidence cellular function outer halo */}
                 {Boolean(s.has_hc_cell_func) && (
@@ -562,14 +588,15 @@ export default function LollipopTrack({
                   />
                 )}
 
-                {/* Lollipop head */}
+                {/* Lollipop head (hollow dashed circle at baseline for unscored sites) */}
                 <circle
                   cx={x}
                   cy={y}
                   r={r}
-                  fill={color}
-                  stroke={isSelected ? '#0F172A' : '#FFFFFF'}
-                  strokeWidth={isSelected ? 2 : 1}
+                  fill={isUnscored ? '#FFFFFF' : color}
+                  stroke={isSelected ? '#0F172A' : isUnscored ? '#64748B' : '#FFFFFF'}
+                  strokeWidth={isSelected ? 2 : isUnscored ? 1.35 : 1}
+                  strokeDasharray={isUnscored && !isSelected ? '2.2 1.6' : undefined}
                 />
 
                 {/* PPI regulation diamond marker above head */}
@@ -700,6 +727,92 @@ export default function LollipopTrack({
             </span>
             <span className="legend-item">
               <span className="legend-dot" style={{ background: '#B91C1C' }} /> ≥0.75
+            </span>
+            <span className="legend-item" title="Site without Ochoa 2020 functional score">
+              <span
+                className="legend-dot"
+                style={{ background: '#FFFFFF', border: '1.5px dashed #64748B' }}
+              />{' '}
+              Unscored
+            </span>
+          </>
+        )}
+        {layer === 'evidence' && (
+          <>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#94A3B8' }} /> 0
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#0369A1' }} /> 1
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#0F766E' }} /> 2
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#D97706' }} /> 3–4
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#B91C1C' }} /> 5–6
+            </span>
+          </>
+        )}
+        {layer === 'cellfunc' && (
+          <>
+            {CELLULAR_PROCESSES.map((proc) => (
+              <span key={proc.slug} className="legend-item">
+                <span className="legend-dot" style={{ background: proc.color }} /> {proc.short}
+              </span>
+            ))}
+          </>
+        )}
+        {layer === 'ppi' && (
+          <>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#0F766E' }} /> Stabilizing (β &gt; 0)
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#B91C1C' }} /> Destabilizing (β &lt; 0)
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#4338CA' }} /> Mixed
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#CBD5E1' }} /> None
+            </span>
+          </>
+        )}
+        {layer === 'kinase' && (
+          <>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#0F766E' }} /> Very High (≥2.75)
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#0369A1' }} /> High (2.25–2.75)
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#B45309' }} /> Med (1.75–2.25)
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#C2410C' }} /> Low (1.25–1.75)
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#64748B' }} /> Very Low (&lt;1.25)
+            </span>
+          </>
+        )}
+        {layer === 'qptm' && (
+          <>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#0F766E' }} /> ≥10 events
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#0369A1' }} /> 3–9
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#64748B' }} /> 1–2
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot" style={{ background: '#CBD5E1' }} /> 0
             </span>
           </>
         )}

@@ -12,7 +12,7 @@ const PRESETS = [
   { id: 'all', label: 'All Sites' },
   { id: 'score_05', label: 'Score ≥ 0.5' },
   { id: 'score_07', label: 'Score ≥ 0.7' },
-  { id: 'novel_high', label: 'Novel ≥ 0.5 (Non-PSP)' },
+  { id: 'novel_high', label: 'Uncharacterized ≥ 0.5' },
   { id: 'ppi', label: 'PPI Switches' },
   { id: 'exact_variant', label: 'Exact Variant Hits' },
   { id: 'ordered_exposed', label: 'Ordered / Exposed' },
@@ -23,16 +23,34 @@ const BARCODE_MODALITIES = [
   { key: 'cellFunc', label: 'HC Cellular Function', color: '#0F766E' },
   { key: 'ppi', label: 'PPI Regulation', color: '#1D4ED8' },
   { key: 'reg', label: 'qPTM / PTMsigDB Regulation', color: '#0E7490' },
-  { key: 'kinase', label: 'Curated / AFK Kinase', color: '#6D28D9' },
+  { key: 'kinase', label: 'Curated / AF-Kinome Kinase', color: '#6D28D9' },
   { key: 'variant', label: 'Pathogenic / Exact Variant', color: '#B91C1C' },
 ];
 
-function EvidenceBarcode({ flags = {}, count = 0 }) {
+function buildModalityTooltip(flags = {}, count = 0) {
   const activeLabels = BARCODE_MODALITIES.filter((m) => flags[m.key]).map((m) => m.label);
-  const title =
-    activeLabels.length > 0
-      ? `${count}/6 modalities: ${activeLabels.join(', ')}`
-      : '0/6 high-confidence modalities';
+  return activeLabels.length > 0
+    ? `${count}/6 modalities: ${activeLabels.join(', ')}`
+    : '0/6 high-confidence modalities';
+}
+
+function EvidenceCountPill({ flags = {}, count = 0 }) {
+  const title = buildModalityTooltip(flags, count);
+  const tierClass =
+    count >= 4
+      ? 'evidence-count-pill--high'
+      : count >= 2
+      ? 'evidence-count-pill--mid'
+      : 'evidence-count-pill--low';
+  return (
+    <span className={`evidence-count-pill mono ${tierClass}`} title={title}>
+      {count}/6
+    </span>
+  );
+}
+
+function EvidenceBarcode({ flags = {}, count = 0 }) {
+  const title = buildModalityTooltip(flags, count);
   return (
     <span className="evidence-barcode" title={title}>
       <span className="evidence-barcode-dots">
@@ -452,7 +470,7 @@ export default function SiteMatrixTable({
                         )}
                         {ps.afkPrediction?.topKinase ? (
                           <div className="mono text-subtle">
-                            AFK: {ps.afkPrediction.topKinase.kinase_name} (ETD{' '}
+                            AF-Kinome: {ps.afkPrediction.topKinase.kinase_name} (ETD{' '}
                             {ps.afkPrediction.etd10.toFixed(2)})
                           </div>
                         ) : (
@@ -640,7 +658,7 @@ export default function SiteMatrixTable({
                       </td>
 
                       <td>
-                        <EvidenceBarcode flags={s.evidenceFlags} count={s.evidenceCount} />
+                        <EvidenceCountPill flags={s.evidenceFlags} count={s.evidenceCount} />
                       </td>
 
                       <td>
@@ -761,17 +779,35 @@ export default function SiteMatrixTable({
                       </td>
 
                       <td style={{ whiteSpace: 'nowrap' }}>
-                        {s.exactVariants?.length > 0 ? (
-                          <span className="tag tag-red">
-                            Exact ({s.exactVariants.length})
-                          </span>
-                        ) : s.pathogenicVariants?.length > 0 ? (
-                          <span className="tag tag-amber">
-                            ±7aa ({s.pathogenicVariants.length})
-                          </span>
-                        ) : (
-                          <span className="text-subtle">0</span>
-                        )}
+                        {(() => {
+                          const exactCount = s.exactVariants?.length || 0;
+                          const flankingPathCount = (s.pathogenicVariants || []).filter(
+                            (v) => Number(v.position) !== Number(s.position)
+                          ).length;
+                          if (exactCount === 0 && flankingPathCount === 0) {
+                            return <span className="text-subtle">0</span>;
+                          }
+                          return (
+                            <div className="flex-row" style={{ gap: 4 }}>
+                              {exactCount > 0 && (
+                                <span
+                                  className="tag tag-red"
+                                  title={`${exactCount} variant${exactCount > 1 ? 's' : ''} directly at phospho-acceptor ${s.residue}${s.position}`}
+                                >
+                                  Exact ({exactCount})
+                                </span>
+                              )}
+                              {flankingPathCount > 0 && (
+                                <span
+                                  className="tag tag-amber"
+                                  title={`${flankingPathCount} Likely Pathogenic / Pathogenic flanking variant${flankingPathCount > 1 ? 's' : ''} within ±7 aa`}
+                                >
+                                  ±7aa ({flankingPathCount})
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );

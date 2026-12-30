@@ -74,10 +74,15 @@ export default function HomePage() {
     }
   }
 
+  const activeSpecies = speciesList.filter((sp) => sp.is_active);
+  const plannedSpecies = speciesList.filter((sp) => !sp.is_active);
+  const activePtms = ptmList.filter((ptm) => ptm.is_active);
+  const plannedPtms = ptmList.filter((ptm) => !ptm.is_active);
+
   return (
     <div>
       {/* Editorial Scientific Hero */}
-      <section className="home-hero">
+      <section className="home-hero" style={{ padding: '28px 0 24px' }}>
         <div className="container">
           <div className="home-hero-inner">
             <div className="home-kicker">Functional Post-Translational Modification Resource</div>
@@ -85,16 +90,14 @@ export default function HomePage() {
               Prioritizing functional phosphorylation across proteomics, structure, and cellular
               signaling.
             </h1>
-            <p className="home-lead">
-              PTMfunc integrates large-scale mass-spectrometry functional scores, evolutionary
-              conservation, AlphaFold 3D structure context,{' '}
-              <strong>AlphaFold Kinome</strong> 3D kinase–substrate predictions (372 active human
-              S/T kinases), cellular process predictions, phosphorylation-dependent protein
-              interactions, disease variants, and live condition-specific regulation into a single
-              analytical workspace.
+            <p className="home-lead" style={{ marginTop: 10 }}>
+              PTMfunc unifies mass-spectrometry functional scores, evolutionary conservation, and
+              AlphaFold 3D structure context to prioritize human phosphorylation sites. Explore{' '}
+              <strong>AlphaFold Kinome</strong> predictions (372 active S/T kinases), cellular
+              process assignments, regulated PPIs, and disease variants in one workspace.
             </p>
 
-            <div className="home-search-area">
+            <div className="home-search-area" style={{ marginTop: 18 }}>
               <SearchBox variant="hero" />
               <div className="home-quick-examples">
                 <span>Try:</span>
@@ -118,44 +121,90 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Extensible Species & PTM Type Selector Strip */}
-            <div className="scope-strip">
-              <div>
-                <div className="scope-group-title">Species Coverage</div>
-                <div className="scope-chips">
-                  {speciesList.map((sp) => (
-                    <span
-                      key={sp.species_id}
-                      className={`scope-chip ${sp.is_active ? 'scope-chip--active' : ''}`}
-                      title={sp.is_active ? 'Active dataset' : 'Planned roadmap expansion'}
-                    >
-                      <em>{sp.scientific_name}</em>
-                      {!sp.is_active && <span className="scope-chip-status">Planned</span>}
-                    </span>
-                  ))}
-                </div>
-              </div>
+            {/* Compact 1-line Species & PTM Scope Bar */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '6px 14px',
+                marginTop: 16,
+                paddingTop: 12,
+                borderTop: '1px solid var(--border-hairline)',
+                fontSize: '0.76rem',
+                color: 'var(--ink-muted)',
+              }}
+            >
+              <span className="flex-row" style={{ gap: 6 }}>
+                <strong
+                  style={{
+                    fontSize: '0.68rem',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                    color: 'var(--ink-subtle)',
+                  }}
+                >
+                  Species
+                </strong>
+                {activeSpecies.map((sp) => (
+                  <span
+                    key={sp.species_id}
+                    className="scope-chip scope-chip--active"
+                    style={{ padding: '2px 8px', fontSize: '0.74rem' }}
+                    title="Active dataset"
+                  >
+                    <em>{sp.scientific_name}</em>
+                  </span>
+                ))}
+                {plannedSpecies.length > 0 && (
+                  <span
+                    className="text-xs text-subtle"
+                    title={`Planned roadmap species: ${plannedSpecies.map((s) => s.scientific_name).join(', ')}`}
+                  >
+                    Planned: {plannedSpecies.map((s) => s.common_name || s.scientific_name).join(', ')}
+                  </span>
+                )}
+              </span>
 
-              <div>
-                <div className="scope-group-title">PTM Modalities</div>
-                <div className="scope-chips">
-                  {ptmList.map((ptm) => (
-                    <span
-                      key={ptm.ptm_type_id}
-                      className={`scope-chip ${ptm.is_active ? 'scope-chip--active' : ''}`}
-                      title={ptm.is_active ? 'Active dataset' : 'Planned roadmap expansion'}
-                    >
-                      {ptm.display_name} ({ptm.residues})
-                      {!ptm.is_active && <span className="scope-chip-status">Planned</span>}
-                    </span>
-                  ))}
-                </div>
-              </div>
+              <span style={{ color: 'var(--border-strong)' }} aria-hidden="true">
+                |
+              </span>
+
+              <span className="flex-row" style={{ gap: 6 }}>
+                <strong
+                  style={{
+                    fontSize: '0.68rem',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                    color: 'var(--ink-subtle)',
+                  }}
+                >
+                  PTM
+                </strong>
+                {activePtms.map((ptm) => (
+                  <span
+                    key={ptm.ptm_type_id}
+                    className="scope-chip scope-chip--active"
+                    style={{ padding: '2px 8px', fontSize: '0.74rem' }}
+                    title="Active dataset"
+                  >
+                    {ptm.display_name} ({ptm.residues})
+                  </span>
+                ))}
+                {plannedPtms.length > 0 && (
+                  <span
+                    className="text-xs text-subtle"
+                    title={`Planned roadmap PTMs: ${plannedPtms.map((p) => `${p.display_name} (${p.residues})`).join(', ')}`}
+                  >
+                    Planned: {plannedPtms.map((p) => p.display_name).join(', ')}
+                  </span>
+                )}
+              </span>
             </div>
           </div>
 
           {/* Key Resource Metrics Bar (Clickable Deep-Links into Global Site Explorer) */}
-          <div className="metrics-bar">
+          <div className="metrics-bar" style={{ marginTop: 20 }}>
             <Link to="/explore" className="metric-cell metric-cell-link">
               <div className="metric-value">
                 {summary.total_sites !== undefined ? formatNumber(summary.total_sites) : '—'}
@@ -188,9 +237,14 @@ export default function HomePage() {
               </div>
               <div className="metric-label">Cellular Function Predictions</div>
               <div className="metric-sub">
-                {summary.hc_cell_func_sites !== undefined
-                  ? `${formatNumber(summary.hc_cell_func_sites)} HC sites (van Gerwen 2026)`
-                  : 'van Gerwen et al. (2026)'}
+                {summary.hc_cell_func_sites !== undefined ? (
+                  <>
+                    {formatNumber(summary.hc_cell_func_sites)}{' '}
+                    <span title="High-Confidence (FPR < 5%)">HC</span> sites (van Gerwen 2026)
+                  </>
+                ) : (
+                  'van Gerwen et al. (2026)'
+                )}
               </div>
             </Link>
             <Link to="/explore?has_ppi=1" className="metric-cell metric-cell-link">
@@ -252,7 +306,9 @@ export default function HomePage() {
                 />
                 <span>{proc.label}</span>
                 {hcCount !== null && hcCount !== undefined && (
-                  <span className="process-pill-count">{formatNumber(hcCount)} HC</span>
+                  <span className="process-pill-count" title="High-Confidence (FPR < 5%)">
+                    {formatNumber(hcCount)} HC
+                  </span>
                 )}
               </Link>
             );

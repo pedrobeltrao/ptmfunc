@@ -1887,5 +1887,160 @@
   color: var(--ink-secondary);
 }
 
+/* ===================== UNIFIED 2x2 4-PILLAR DOSSIER GRID ===================== */
+.dossier-pillars-2x2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
 
+@media (max-width: 520px) {
+  .dossier-pillars-2x2 {
+    grid-template-columns: 1fr;
+  }
+}
 
+.dossier-pillar-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+}
+
+.dossier-pillar-tile-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dossier-pillar-evidence {
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dossier-pillar-subline {
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  color: var(--ink-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ===================== SHARED SITE CONTEXT BANNER ===================== */
+.site-context-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  background: #F8FAFC;
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent-primary);
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.site-context-banner--caution {
+  background: #FFFBEB;
+  border-color: #FDE68A;
+  border-left-color: #D97706;
+}
+
+.site-context-banner-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.site-context-banner-icon {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.site-context-banner--caution .site-context-banner-icon {
+  color: #B45309;
+}
+
+.site-context-banner-text {
+  color: var(--ink-secondary);
+}
+
+.site-context-banner-text strong {
+  color: var(--ink-primary);
+}
+
+.site-context-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.site-context-banner-jumps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.site-context-banner-jumps-lbl {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-subtle);
+  margin-right: 2px;
+}
+
+.site-context-jump-pill {
+  padding: 2px 8px;
+  font-size: 0.73rem;
+  gap: 4px;
+  background: var(--bg-surface);
+}
+
+/* ===================== CLEAN EVIDENCE COUNT PILL (MATRIX TABLE) ===================== */
+.evidence-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  border: 1px solid var(--border-hairline);
+  white-space: nowrap;
+}
+
+.evidence-count-pill--high {
+  background: #F0FDFA;
+  color: #0F766E;
+  border-color: #99F6E4;
+}
+
+.evidence-count-pill--mid {
+  background: #EFF6FF;
+  color: #1D4ED8;
+  border-color: #BFDBFE;
+}
+
+.evidence-count-pill--low {
+  background: var(--bg-canvas);
+  color: var(--ink-subtle);
+  border-color: var(--border-hairline);
+}
