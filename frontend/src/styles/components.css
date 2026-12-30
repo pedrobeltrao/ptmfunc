@@ -92,7 +92,25 @@
   color: var(--ink-muted);
   border-radius: var(--radius-sm);
   text-decoration: none;
+  white-space: nowrap;
   transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+@media (max-width: 959px) {
+  .navbar-inner {
+    gap: 10px;
+    padding: 0 14px;
+  }
+
+  .navbar-search {
+    min-width: 130px;
+    max-width: 240px;
+  }
+
+  .nav-link {
+    padding: 6px 8px;
+    font-size: 0.8rem;
+  }
 }
 
 .nav-link:hover {
@@ -983,16 +1001,94 @@
 /* ===================== EXPLORE PAGE ===================== */
 .explore-layout {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
-  padding: 24px 0 40px;
+  padding: 20px 0 40px;
 }
 
-@media (min-width: 960px) {
-  .explore-layout {
-    grid-template-columns: 244px minmax(0, 1fr);
-    align-items: start;
+.explore-results {
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Collapsible filter drawer below 1080px (covers iPad portrait 768–834px & 1024px landscape) */
+.filter-sidebar {
+  display: none;
+  padding: 16px 18px;
+  position: static;
+}
+
+.filter-sidebar.filter-sidebar--open {
+  display: block;
+}
+
+.filter-groups-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 20px;
+}
+
+@media (min-width: 640px) and (max-width: 1079px) {
+  .filter-groups-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.explore-filter-toggle-btn,
+.explore-filter-close-btn {
+  display: inline-flex;
+}
+
+/* Desktop 2-column sticky sidebar (>= 1080px) */
+@media (min-width: 1080px) {
+  .explore-layout {
+    grid-template-columns: 252px minmax(0, 1fr);
+    align-items: start;
+    padding: 24px 0 40px;
+  }
+
+  .filter-sidebar {
+    display: block;
+    position: sticky;
+    top: calc(var(--header-height) + 16px);
+    max-height: calc(100vh - var(--header-height) - 32px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .explore-filter-toggle-btn,
+  .explore-filter-close-btn {
+    display: none;
+  }
+}
+
+.explore-active-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 16px;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.explore-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  font-family: var(--font-sans);
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.explore-active-chip:hover {
+  background: #CCFBF1;
 }
 
 .explore-layout .data-table th,
@@ -1000,19 +1096,32 @@
   padding: 8px 9px;
 }
 
+/* Keep Protein column pinned while horizontally swiping on iPad / narrow screens */
+.explore-results .data-table th:first-child,
+.explore-results .data-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg-surface);
+  box-shadow: 1px 0 0 var(--border-hairline);
+}
+
+.explore-results .data-table th:first-child {
+  background: var(--bg-canvas);
+  z-index: 3;
+}
+
+.explore-results .data-table tbody tr:hover td:first-child {
+  background: var(--bg-hover);
+}
+
 .explore-layout .score-cell {
-  min-width: 84px;
+  min-width: 68px;
   gap: 6px;
 }
 
 .explore-layout .score-bar-track {
   width: 38px;
-}
-
-.filter-sidebar {
-  padding: 18px;
-  position: sticky;
-  top: calc(var(--header-height) + 16px);
 }
 
 .filter-group {
@@ -1049,6 +1158,25 @@
 
 .filter-checkbox input {
   accent-color: var(--accent-primary);
+}
+
+/* Touch / iPad ergonomics: prevent iOS Safari input auto-zoom & widen tap targets */
+@media (pointer: coarse) {
+  .filter-sidebar .input,
+  .filter-sidebar .select {
+    font-size: 16px;
+    min-height: 38px;
+  }
+
+  .filter-checkbox {
+    min-height: 32px;
+    padding: 2px 0;
+  }
+
+  .filter-checkbox input {
+    width: 17px;
+    height: 17px;
+  }
 }
 
 .residue-toggle-group {

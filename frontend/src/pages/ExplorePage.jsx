@@ -1,6 +1,14 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Download, RotateCcw, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  Download,
+  RotateCcw,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { api, CELLULAR_PROCESSES, PROCESS_MAP, formatNumber } from '../api';
 import { ScoreBar, PillarMiniBars } from '../components/ScoreBadge';
 
@@ -146,6 +154,43 @@ export default function ExplorePage() {
   };
 
   const [exporting, setExporting] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const activeFilterChips = useMemo(() => {
+    const chips = [];
+    if (filters.q) chips.push({ key: 'q', label: `Search: ${filters.q}`, clear: { q: '' } });
+    if (filters.min_score !== '')
+      chips.push({ key: 'min_score', label: `Score ≥ ${filters.min_score}`, clear: { min_score: '' } });
+    if (filters.max_score !== '')
+      chips.push({ key: 'max_score', label: `Score ≤ ${filters.max_score}`, clear: { max_score: '' } });
+    if (filters.residue)
+      chips.push({ key: 'residue', label: `Residue: ${filters.residue}`, clear: { residue: '' } });
+    if (filters.process)
+      chips.push({
+        key: 'process',
+        label: `Process: ${PROCESS_MAP[filters.process]?.short || filters.process}`,
+        clear: { process: '' },
+      });
+    if (filters.hc_only)
+      chips.push({ key: 'hc_only', label: 'HC Cell Func (FPR < 5%)', clear: { hc_only: false } });
+    if (filters.has_ppi)
+      chips.push({
+        key: 'has_ppi',
+        label: filters.ppi_direction ? `PPI (${filters.ppi_direction})` : 'Has PPI',
+        clear: { has_ppi: false, ppi_direction: '' },
+      });
+    if (filters.hotspot_only)
+      chips.push({ key: 'hotspot_only', label: 'Hotspot', clear: { hotspot_only: false } });
+    if (filters.interface_only)
+      chips.push({ key: 'interface_only', label: 'PPI Interface', clear: { interface_only: false } });
+    if (filters.has_variant)
+      chips.push({ key: 'has_variant', label: 'Pathogenic Variant', clear: { has_variant: false } });
+    if (filters.has_kinase)
+      chips.push({ key: 'has_kinase', label: 'Has Curated Kinase', clear: { has_kinase: false } });
+    if (filters.psp_only)
+      chips.push({ key: 'psp_only', label: 'Known PSP', clear: { psp_only: false } });
+    return chips;
+  }, [filters]);
 
   const totalPages = Math.max(1, Math.ceil((result.total || 0) / (result.page_size || 50)));
 
@@ -163,18 +208,32 @@ export default function ExplorePage() {
   return (
     <div className="container">
       <div className="explore-layout">
-        {/* Left Filter Sidebar */}
-        <aside className="panel filter-sidebar">
+        {/* Left Filter Sidebar (collapsible on iPad / tablet & mobile) */}
+        <aside className={`panel filter-sidebar ${filtersOpen ? 'filter-sidebar--open' : ''}`}>
           <div className="flex-between mb-3">
-            <strong style={{ fontSize: '0.92rem' }}>Filter Sites</strong>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => applyFilters(INITIAL_FILTERS)}
-            >
-              <RotateCcw size={12} /> Reset
-            </button>
+            <strong style={{ fontSize: '0.92rem' }}>
+              Filter Sites{activeFilterChips.length > 0 ? ` (${activeFilterChips.length})` : ''}
+            </strong>
+            <div className="flex-row" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => applyFilters(INITIAL_FILTERS)}
+              >
+                <RotateCcw size={12} /> Reset
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm explore-filter-close-btn"
+                onClick={() => setFiltersOpen(false)}
+                aria-label="Close filters"
+              >
+                Done
+              </button>
+            </div>
           </div>
+
+          <div className="filter-groups-grid">
 
           <div className="filter-group">
             <label className="filter-label">Species &amp; PTM Type</label>
@@ -367,10 +426,11 @@ export default function ExplorePage() {
               Known PSP Regulatory
             </label>
           </div>
+          </div>
         </aside>
 
         {/* Right Results Table */}
-        <section className="panel">
+        <section className="panel explore-results">
           <div className="panel-header">
             <div>
               <h1 className="serif-heading" style={{ fontSize: '1.35rem' }}>
@@ -382,15 +442,58 @@ export default function ExplorePage() {
                   : `${formatNumber(result.total)} matching human phosphosites`}
               </div>
             </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={handleExportCsv}
-              disabled={exporting || loading || result.total === 0}
-            >
-              <Download size={13} /> {exporting ? 'Exporting…' : 'Export CSV'}
-            </button>
+            <div className="flex-row flex-wrap" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className={`btn btn-sm explore-filter-toggle-btn ${
+                  filtersOpen || activeFilterChips.length > 0 ? 'btn-active' : ''
+                }`}
+                onClick={() => setFiltersOpen((v) => !v)}
+                aria-expanded={filtersOpen}
+              >
+                <SlidersHorizontal size={13} />
+                {filtersOpen ? 'Hide Filters' : 'Filters'}
+                {activeFilterChips.length > 0 && (
+                  <span className="mono" style={{ fontWeight: 700 }}>
+                    ({activeFilterChips.length})
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={handleExportCsv}
+                disabled={exporting || loading || result.total === 0}
+              >
+                <Download size={13} /> {exporting ? 'Exporting…' : 'Export CSV'}
+              </button>
+            </div>
           </div>
+
+          {activeFilterChips.length > 0 && (
+            <div className="explore-active-chips">
+              {activeFilterChips.map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  className="explore-active-chip"
+                  onClick={() => updateFilter(chip.clear)}
+                  title={`Remove filter: ${chip.label}`}
+                >
+                  <span>{chip.label}</span>
+                  <X size={11} />
+                </button>
+              ))}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => applyFilters(INITIAL_FILTERS)}
+                style={{ fontSize: '0.73rem', padding: '2px 7px' }}
+              >
+                Clear all
+              </button>
+            </div>
+          )}
 
           {error && (
             <div className="panel-body">
