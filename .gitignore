@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+*.log
+
+# Large generated database & caches (reproducible via scripts/build_database.py)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/alphafold_cache/
+data/raw/

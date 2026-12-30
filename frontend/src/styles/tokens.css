@@ -1,0 +1,73 @@
+/* PTMfunc Design Tokens — Editorial Scientific Portal (Nature / EMBL-EBI / Open Targets aesthetic) */
+
+:root {
+  /* Surface & Canvas */
+  --bg-canvas: #F7F8FA;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F1F5F9;
+  --bg-muted: #E8EEF3;
+  --bg-hover: #F8FAFC;
+
+  /* Ink & Typography */
+  --ink-primary: #0F172A;
+  --ink-secondary: #1E293B;
+  --ink-muted: #475569;
+  --ink-subtle: #64748B;
+  --ink-faint: #94A3B8;
+
+  /* Hairline Borders */
+  --border-hairline: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --border-focus: #0F766E;
+
+  /* Scientific Primary Accent (Deep Teal) */
+  --accent-primary: #0F766E;
+  --accent-primary-hover: #115E59;
+  --accent-primary-soft: #F0FDFA;
+  --accent-primary-border: #99F6E4;
+
+  /* Functional Score Gradient (Ochoa 2020) */
+  --score-low: #94A3B8;
+  --score-mid: #0D9488;
+  --score-high: #D97706;
+  --score-very-high: #B91C1C;
+
+  /* Semantic Biological Signals */
+  --bio-stabilizing: #0F766E;
+  --bio-stabilizing-bg: #F0FDFA;
+  --bio-destabilizing: #B91C1C;
+  --bio-destabilizing-bg: #FEF2F2;
+  --bio-pathogenic: #991B1B;
+  --bio-pathogenic-bg: #FEF2F2;
+  --bio-warning: #B45309;
+  --bio-warning-bg: #FFFBEB;
+  --bio-info: #1D4ED8;
+  --bio-info-bg: #EFF6FF;
+  --bio-purple-domain: #4338CA;
+
+  /* AlphaFold pLDDT standard colors */
+  --plddt-very-high: #0053D6;
+  --plddt-confident: #65CBF3;
+  --plddt-low: #FFDB13;
+  --plddt-very-low: #FF7D45;
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Radii — crisp scientific geometry */
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+
+  /* Elevation — minimal, never glowing */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.09);
+
+  /* Layout */
+  --max-width: 1380px;
+  --header-height: 60px;
+}
