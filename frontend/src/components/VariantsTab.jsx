@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { ExternalLink, CloudDownload } from 'lucide-react';
+import { CloudDownload } from 'lucide-react';
 import { api } from '../api';
 
 function sigTagClass(sig) {
@@ -9,10 +9,9 @@ function sigTagClass(sig) {
   return 'tag-amber';
 }
 
-export default function VariantsKinasesTab({
+export default function VariantsTab({
   uniprot,
   variants = [],
-  kinases = [],
   selectedSite,
 }) {
   const [liveVariants, setLiveVariants] = useState(null);
@@ -43,11 +42,6 @@ export default function VariantsKinasesTab({
     );
   }, [variants, filterSelectedSite, selectedSite]);
 
-  const visibleKinases = useMemo(() => {
-    if (!filterSelectedSite || !selectedSite) return kinases || [];
-    return (kinases || []).filter((k) => k.site_id === selectedSite.site_id);
-  }, [kinases, filterSelectedSite, selectedSite]);
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       {selectedSite && (
@@ -63,7 +57,7 @@ export default function VariantsKinasesTab({
               {selectedSite.residue}
               {selectedSite.position}
             </span>
-            )
+            , ±7 aa window)
           </label>
         </div>
       )}
@@ -76,7 +70,8 @@ export default function VariantsKinasesTab({
               Disease Variants Near Phosphosites — UniProt humsavar ({visibleVariants.length})
             </div>
             <div className="panel-subtitle">
-              Human missense variants mapped within ±7 amino acids of phosphosites (distance 0 = exact phosphoresidue)
+              Human missense variants mapped within ±7 amino acids of phosphosites (distance 0 =
+              exact phosphoresidue)
             </div>
           </div>
           <button
@@ -155,7 +150,8 @@ export default function VariantsKinasesTab({
                 {liveVariants ? liveVariants.length : 0})
               </div>
               <div className="panel-subtitle">
-                Filtered to clinical/somatic missense variants within ±7 aa of phosphosites on {uniprot}
+                Filtered to clinical/somatic missense variants within ±7 aa of phosphosites on{' '}
+                {uniprot}
               </div>
             </div>
           </div>
@@ -236,97 +232,6 @@ export default function VariantsKinasesTab({
           )}
         </div>
       )}
-
-      {/* OmniPath Upstream Kinases & Phosphatases */}
-      <div className="panel">
-        <div className="panel-header">
-          <div>
-            <div className="panel-title">
-              Upstream Kinases &amp; Phosphatases — OmniPath ({visibleKinases.length})
-            </div>
-            <div className="panel-subtitle">
-              Curated enzyme–substrate relationships with literature support and curation effort
-            </div>
-          </div>
-        </div>
-
-        {visibleKinases.length === 0 ? (
-          <div className="state-box">
-            No curated upstream kinases or phosphatases found in OmniPath
-            {filterSelectedSite ? ' for the selected site' : ''}.
-          </div>
-        ) : (
-          <div className="data-table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Site</th>
-                  <th>Enzyme</th>
-                  <th>Modification</th>
-                  <th>Curation Effort</th>
-                  <th>Sources</th>
-                  <th>References</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleKinases.map((k, idx) => {
-                  const pmids = (k.references_pmids || '')
-                    .split(/[;,|\s]+/)
-                    .filter((x) => /^\d+$/.test(x))
-                    .slice(0, 3);
-                  const isDephos = String(k.modification || '')
-                    .toLowerCase()
-                    .includes('dephos');
-                  return (
-                    <tr key={k.id || `${k.enzyme_gene}-${k.position}-${idx}`}>
-                      <td className="mono" style={{ fontWeight: 600 }}>
-                        {k.residue}
-                        {k.position}
-                      </td>
-                      <td>
-                        <strong>{k.enzyme_gene}</strong>
-                        {k.enzyme_uniprot && (
-                          <span className="mono text-xs text-subtle" style={{ marginLeft: 6 }}>
-                            {k.enzyme_uniprot}
-                          </span>
-                        )}
-                      </td>
-                      <td>
-                        <span className={`tag ${isDephos ? 'tag-amber' : 'tag-teal'}`}>
-                          {k.modification || 'phosphorylation'}
-                        </span>
-                      </td>
-                      <td className="mono">{k.curation_effort ?? '—'}</td>
-                      <td className="text-xs text-muted" style={{ maxWidth: 220 }}>
-                        {k.sources || '—'}
-                      </td>
-                      <td>
-                        {pmids.length > 0 ? (
-                          <div className="flex-row flex-wrap" style={{ gap: 6 }}>
-                            {pmids.map((pm) => (
-                              <a
-                                key={pm}
-                                href={`https://pubmed.ncbi.nlm.nih.gov/${pm}/`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="mono text-xs"
-                              >
-                                {pm} <ExternalLink size={10} />
-                              </a>
-                            ))}
-                          </div>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

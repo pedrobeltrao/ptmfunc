@@ -49,8 +49,10 @@ TABLE_S4_PATH = DRIVE_DATA_DIR / "Table_S4_Phosphosite_cellular_function_predict
 OGATA_CSV_PATH = DRIVE_DATA_DIR / "media-1.csv"
 
 UNIPROT_TSV_PATH = EXT_DATA_DIR / "uniprot_human_reviewed.tsv"
+UNIPROT_MOD_RES_PATH = EXT_DATA_DIR / "uniprot_human_mod_res.tsv"
 HUMSAVAR_PATH = EXT_DATA_DIR / "humsavar.txt"
 OMNIPATH_PATH = EXT_DATA_DIR / "omnipath_enzsub_human.tsv"
+SIGNOR_PATH = EXT_DATA_DIR / "signor_human.tsv"
 PTMSIGDB_PATH = EXT_DATA_DIR / "ptm.sig.db.all.uniprot.human.v1.9.1.gmt"
 
 UNIPROT_URL = (
@@ -58,6 +60,11 @@ UNIPROT_URL = (
     "query=reviewed:true+AND+organism_id:9606&format=tsv&"
     "fields=accession,id,gene_names,protein_name,length,"
     "cc_subcellular_location,cc_function,ft_domain,ft_region,ft_motif"
+)
+UNIPROT_MOD_RES_URL = (
+    "https://rest.uniprot.org/uniprotkb/stream?"
+    "query=reviewed:true+AND+organism_id:9606&format=tsv&"
+    "fields=accession,ft_mod_res"
 )
 HUMSAVAR_URL = (
     "https://ftp.uniprot.org/pub/databases/uniprot/current_release/"
@@ -67,6 +74,7 @@ OMNIPATH_URL = (
     "https://omnipathdb.org/enzsub?organisms=9606&genesymbols=1&"
     "fields=sources,references,curation_effort"
 )
+SIGNOR_URL = "https://signor.uniroma2.it/getData.php?organism=9606"
 PTMSIGDB_URL = (
     "https://raw.githubusercontent.com/broadinstitute/ssGSEA2.0/master/"
     "db/ptmsigdb/v1.9.1/ptm.sig.db.all.uniprot.human.v1.9.1.gmt"
@@ -374,7 +382,8 @@ CREATE TABLE proteins (
     max_functional_score REAL,
     cell_func_site_count INTEGER DEFAULT 0,
     ppi_reg_count INTEGER DEFAULT 0,
-    variant_near_site_count INTEGER DEFAULT 0
+    variant_near_site_count INTEGER DEFAULT 0,
+    known_substrate_count INTEGER DEFAULT 0
 );
 
 CREATE VIRTUAL TABLE proteins_fts USING fts5(
@@ -503,7 +512,9 @@ CREATE TABLE kinase_substrates (
     modification TEXT,
     sources TEXT,
     references_pmids TEXT,
-    curation_effort INTEGER
+    curation_effort INTEGER,
+    license_tier TEXT,
+    effect TEXT
 );
 
 CREATE TABLE ptmsigdb_signatures (
@@ -547,6 +558,7 @@ CREATE INDEX idx_var_site ON disease_variants(nearest_site_id);
 
 CREATE INDEX idx_ks_uniprot ON kinase_substrates(substrate_uniprot);
 CREATE INDEX idx_ks_site ON kinase_substrates(site_id);
+CREATE INDEX idx_ks_enzyme ON kinase_substrates(enzyme_uniprot);
 
 CREATE INDEX idx_sig_uniprot ON ptmsigdb_signatures(uniprot);
 CREATE INDEX idx_sig_site ON ptmsigdb_signatures(site_id);
@@ -589,6 +601,7 @@ def load_uniprot_proteins(conn: sqlite3.Connection):
 
     gene_to_uniprot = {}
     synonym_to_uniprot = {}
+    uniprot_to_gene = {}
     known_uniprots = set()
     rows = []
 
@@ -604,6 +617,8 @@ def load_uniprot_proteins(conn: sqlite3.Connection):
             gene_name = raw_genes[0] if raw_genes else None
             gene_synonyms = " ".join(raw_genes[1:]) if len(raw_genes) > 1 else None
 
+            if gene_name:
+                uniprot_to_gene[acc] = gene_name
             if gene_name and gene_name not in gene_to_uniprot:
                 gene_to_uniprot[gene_name] = acc
             for syn in raw_genes[1:]:
@@ -645,7 +660,7 @@ def load_uniprot_proteins(conn: sqlite3.Connection):
     )
     conn.commit()
     log(f"Inserted {len(rows):,} reviewed human proteins.")
-    return known_uniprots, gene_to_uniprot, synonym_to_uniprot
+    return known_uniprots, gene_to_uniprot, synonym_to_uniprot, uniprot_to_gene
 
 
 # ---------------------------------------------------------------------------
@@ -1251,48 +1266,412 @@ def load_humsavar_variants(conn: sqlite3.Connection, sites: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Step 8: Load OmniPath Enzyme-Substrate
+# Step 8: Load License-Clean Kinase-Substrate Links
+#   (OmniPath Clean Tier 1+2 + Live SIGNOR CC-BY + UniProtKB ft_mod_res CC-BY)
+#   ZERO PhosphoSitePlus, ZERO KEA/dbPTM, ZERO NLP text-mining
 # ---------------------------------------------------------------------------
-def load_omnipath_kinases(conn: sqlite3.Connection, sites: dict) -> None:
+OMNIPATH_TIER1_LEAVES = {
+    "SIGNOR",
+    "SIGNOR_ProtMapper",
+    "NCI-PID_ProtMapper",
+    "Reactome_ProtMapper",
+    "BEL-Large-Corpus_ProtMapper",
+}
+OMNIPATH_TIER2_LEAVES = {
+    "DEPOD",
+    "PhosphoNetworks",
+    "HPRD",
+    "HPRD_MIMP",
+    "phosphoELM",
+    "phosphoELM_MIMP",
+    "Li2012",
+}
+OMNIPATH_LEAF_CANONICAL = {
+    "SIGNOR": "SIGNOR",
+    "SIGNOR_ProtMapper": "SIGNOR",
+    "NCI-PID_ProtMapper": "NCI-PID",
+    "Reactome_ProtMapper": "Reactome",
+    "BEL-Large-Corpus_ProtMapper": "BEL-Large-Corpus",
+    "DEPOD": "DEPOD",
+    "PhosphoNetworks": "PhosphoNetworks",
+    "HPRD": "HPRD",
+    "HPRD_MIMP": "HPRD",
+    "phosphoELM": "phosphoELM",
+    "phosphoELM_MIMP": "phosphoELM",
+    "Li2012": "Li2012",
+}
+CLEAN_OMNIPATH_REF_PREFIXES = {
+    "SIGNOR", "HPRD", "phosphoELM", "DEPOD",
+    "Reactome", "NCI-PID", "BEL-Large-Corpus", "PhosphoNetworks", "Li2012",
+}
+PERMISSIVE_CANONICAL_SOURCES = {
+    "SIGNOR_Live", "SIGNOR", "UniProtKB",
+    "Reactome", "NCI-PID", "BEL-Large-Corpus",
+}
+SOURCE_ORDER = [
+    "SIGNOR_Live", "SIGNOR", "UniProtKB", "Reactome", "NCI-PID", "BEL-Large-Corpus",
+    "DEPOD", "PhosphoNetworks", "HPRD", "phosphoELM", "Li2012",
+]
+SOURCE_RANK = {name: i for i, name in enumerate(SOURCE_ORDER)}
+
+SIGNOR_RES_RE = re.compile(r"^(Ser|Thr|Tyr)\s*(\d+)$", re.IGNORECASE)
+UNIPROT_MOD_RES_RE = re.compile(
+    r'MOD_RES\s+(\d+);\s*/note="([^"]+)"(?:;\s*/evidence="([^"]+)")?'
+)
+UNIPROT_BY_RE = re.compile(r";\s*by\s+([^;]+)", re.IGNORECASE)
+UNIPROT_PMID_RE = re.compile(r"PubMed:(\d+)")
+
+UNIPROT_KINASE_ALIASES = {
+    "GSK3-BETA": "GSK3B",
+    "GSK3BETA": "GSK3B",
+    "GSK3-ALPHA": "GSK3A",
+    "GSK3ALPHA": "GSK3A",
+    "IKK-BETA": "IKBKB",
+    "IKK-ALPHA": "CHUK",
+    "PKC-ALPHA": "PRKCA",
+    "PKC-BETA": "PRKCB",
+    "PKC-DELTA": "PRKCD",
+    "PKC-EPSILON": "PRKCE",
+    "PKC-ETA": "PRKCH",
+    "PKC-GAMMA": "PRKCG",
+    "PKC-THETA": "PRKCQ",
+    "PKC-ZETA": "PRKCZ",
+    "PKC-IOTA": "PRKCI",
+    "P38-ALPHA": "MAPK14",
+    "P38-BETA": "MAPK11",
+    "P38-GAMMA": "MAPK12",
+    "P38-DELTA": "MAPK13",
+    "CK1-ALPHA": "CSNK1A1",
+    "CK1-DELTA": "CSNK1D",
+    "CK1-EPSILON": "CSNK1E",
+    "CK2-ALPHA": "CSNK2A1",
+    "CK2-ALPHA'": "CSNK2A2",
+    "CAMKII-ALPHA": "CAMK2A",
+    "CAMKII-BETA": "CAMK2B",
+    "CAMKII-DELTA": "CAMK2D",
+    "CAMKII-GAMMA": "CAMK2G",
+    "DNA-PK": "PRKDC",
+    "DNAPK": "PRKDC",
+    "MTORC1": "MTOR",
+    "MTORC2": "MTOR",
+    "CDK1/CYCLIN B": "CDK1",
+    "CDK2/CYCLIN A": "CDK2",
+    "CDK2/CYCLIN E": "CDK2",
+}
+
+AMBIGUOUS_KINASE_FAMILIES = {
+    "PKA", "PKC", "CK1", "CK2", "AMPK", "MAPK", "GSK3", "CAMKII", "CAMK2",
+    "IKK", "ERK", "JNK", "P38", "PAK", "PLK", "AURK", "PIM", "RSK", "S6K",
+    "ROCK", "CDK", "AKT", "PKB", "JAK", "PIM", "DYRK", "GRK", "HIPK", "NEK",
+}
+
+
+def _resolve_uniprot_kinase_phrase(
+    phrase: str,
+    substrate_uniprot: str,
+    gene_upper_to_uniprot: dict[str, str],
+    syn_upper_to_uniprot: dict[str, str],
+    uniprot_to_gene: dict[str, str],
+) -> list[tuple[str, str]]:
+    """Resolve a UniProt MOD_RES 'by <phrase>' string to [(enzyme_uniprot, enzyme_gene), ...]."""
+    cleaned = re.sub(
+        r"\s*\((?:probable|by similarity|in vitro|in vivo)\)\s*",
+        "",
+        phrase,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\s+(?:in vitro|in vivo|by similarity|probable)$",
+        "",
+        cleaned.strip(),
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"^(?:host|viral)\s+", "", cleaned.strip(), flags=re.IGNORECASE)
+    if not cleaned:
+        return []
+
+    resolved: list[tuple[str, str]] = []
+    seen_u: set[str] = set()
+
+    parts = re.split(r"\s*,\s*|\s+and\s+|\s+or\s+", cleaned, flags=re.IGNORECASE)
+    for part in parts:
+        tok = part.strip(" .")
+        if not tok:
+            continue
+        low = tok.lower()
+        if "autocatalysis" in low or "autophosphorylation" in low:
+            if substrate_uniprot not in seen_u:
+                seen_u.add(substrate_uniprot)
+                resolved.append((substrate_uniprot, uniprot_to_gene.get(substrate_uniprot, substrate_uniprot)))
+            continue
+
+        # Try alias match on full token first
+        up_full = tok.upper()
+        if up_full in UNIPROT_KINASE_ALIASES:
+            mapped_gene = UNIPROT_KINASE_ALIASES[up_full]
+            eu = gene_upper_to_uniprot.get(mapped_gene)
+            if eu and eu not in seen_u:
+                seen_u.add(eu)
+                resolved.append((eu, uniprot_to_gene.get(eu, mapped_gene)))
+            continue
+
+        # Split slash-separated names like "PKB/AKT1", "STK4/MST1", "PKC/PRKCA"
+        slash_candidates = [c.strip() for c in tok.split("/") if c.strip()]
+        found_u = None
+
+        # Pass 1: exact official gene symbol or explicit alias
+        for cand in slash_candidates:
+            uc = cand.upper()
+            if uc in UNIPROT_KINASE_ALIASES:
+                uc = UNIPROT_KINASE_ALIASES[uc]
+            if uc in gene_upper_to_uniprot:
+                found_u = gene_upper_to_uniprot[uc]
+                break
+
+        # Pass 2: UniProt gene synonym (excluding ambiguous family names)
+        if not found_u:
+            for cand in slash_candidates:
+                uc = cand.upper()
+                if uc in AMBIGUOUS_KINASE_FAMILIES:
+                    continue
+                if uc in syn_upper_to_uniprot:
+                    found_u = syn_upper_to_uniprot[uc]
+                    break
+
+        if found_u and found_u not in seen_u:
+            seen_u.add(found_u)
+            resolved.append((found_u, uniprot_to_gene.get(found_u, found_u)))
+
+    return resolved
+
+
+def load_clean_kinase_substrates(
+    conn: sqlite3.Connection,
+    sites: dict,
+    gene_to_uniprot: dict,
+    synonym_to_uniprot: dict,
+    uniprot_to_gene: dict,
+) -> None:
     ensure_downloaded(OMNIPATH_PATH, OMNIPATH_URL)
-    log(f"Parsing OmniPath enzyme-substrate from {OMNIPATH_PATH}...")
+    ensure_downloaded(SIGNOR_PATH, SIGNOR_URL)
+    ensure_downloaded(UNIPROT_MOD_RES_PATH, UNIPROT_MOD_RES_URL)
 
-    ks_rows = []
-    site_kinases = defaultdict(set)
+    gene_upper_to_uniprot = {k.upper(): v for k, v in gene_to_uniprot.items()}
+    syn_upper_to_uniprot = {k.upper(): v for k, v in synonym_to_uniprot.items()}
 
+    # Merged records keyed by (enzyme_uniprot, substrate_uniprot, position, modification)
+    merged: dict[tuple[str, str, int, str], dict] = {}
+
+    def add_link(
+        sub_u: str,
+        pos: int,
+        enz_u: str,
+        enz_gene: str,
+        mod: str,
+        clean_sources: list[str],
+        pmids: list[str],
+        effect: str | None = None,
+    ) -> None:
+        key = (sub_u, pos)
+        if key not in sites:
+            return
+        dedup_key = (enz_u, sub_u, pos, mod)
+        rec = merged.get(dedup_key)
+        if rec is None:
+            srec = sites[key]
+            rec = {
+                "site_id": srec["site_id"],
+                "substrate_uniprot": sub_u,
+                "position": pos,
+                "residue": srec["residue"],
+                "enzyme_uniprot": enz_u,
+                "enzyme_gene": enz_gene,
+                "modification": mod,
+                "sources": set(),
+                "pmids": set(),
+                "effects": defaultdict(int),
+            }
+            merged[dedup_key] = rec
+        rec["sources"].update(clean_sources)
+        for p in pmids:
+            if p and p.isdigit():
+                rec["pmids"].add(p)
+        if effect:
+            rec["effects"][effect] += 1
+
+    # 1) OmniPath Clean Leaf Filtering (Tier 1 Permissive + Tier 2 Academic Clean)
+    log(f"Parsing OmniPath clean curated leaves from {OMNIPATH_PATH}...")
+    op_kept = 0
+    op_dropped = 0
     with open(OMNIPATH_PATH, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f, delimiter="\t")
         for r in reader:
             mod = to_str(r.get("modification"))
             if mod not in ("phosphorylation", "dephosphorylation"):
                 continue
-            sub_u = to_str(r.get("substrate"))
+            sub_u_raw = to_str(r.get("substrate"))
             pos = to_int(r.get("residue_offset"))
-            if not sub_u or pos is None:
+            if not sub_u_raw or pos is None:
                 continue
-            key = (sub_u, pos)
-            if key not in sites:
-                continue
-
-            enz_u = to_str(r.get("enzyme"))
-            enz_gene = to_str(r.get("enzyme_genesymbol")) or enz_u
-            if not enz_gene:
+            sub_u = sub_u_raw if (sub_u_raw, pos) in sites else sub_u_raw.split("-")[0]
+            if (sub_u, pos) not in sites:
                 continue
 
-            srec = sites[key]
-            ks_rows.append((
-                srec["site_id"],
-                sub_u,
-                pos,
-                srec["residue"],
-                enz_u,
-                enz_gene,
-                mod,
-                to_str(r.get("sources")),
-                to_str(r.get("references")),
-                to_int(r.get("curation_effort")),
-            ))
-            site_kinases[key].add(enz_gene)
+            raw_sources = [s.strip() for s in (r.get("sources") or "").split(";") if s.strip()]
+            clean_sources = []
+            for s in raw_sources:
+                canon = OMNIPATH_LEAF_CANONICAL.get(s)
+                if canon:
+                    clean_sources.append(canon)
+            if not clean_sources:
+                op_dropped += 1
+                continue
+
+            enz_raw = to_str(r.get("enzyme"))
+            if not enz_raw:
+                continue
+            enz_u = enz_raw.split("-")[0]
+            enz_gene = uniprot_to_gene.get(enz_u) or to_str(r.get("enzyme_genesymbol")) or enz_u
+
+            clean_pmids = []
+            for ref in (r.get("references") or "").split(";"):
+                ref = ref.strip()
+                if not ref:
+                    continue
+                if ":" in ref:
+                    prefix, pid = ref.split(":", 1)
+                    if prefix in CLEAN_OMNIPATH_REF_PREFIXES and pid.isdigit():
+                        clean_pmids.append(pid)
+                elif ref.isdigit():
+                    clean_pmids.append(ref)
+
+            add_link(sub_u, pos, enz_u, enz_gene, mod, clean_sources, clean_pmids)
+            op_kept += 1
+    log(f"OmniPath clean filter: kept {op_kept:,} matched rows, excluded {op_dropped:,} PSP/KEA/dbPTM/NLP-only rows.")
+
+    # 2) Live SIGNOR API (CC-BY 4.0)
+    log(f"Parsing Live SIGNOR human data from {SIGNOR_PATH}...")
+    signor_kept = 0
+    with open(SIGNOR_PATH, "r", encoding="utf-8", errors="replace") as f:
+        reader = csv.reader(f, delimiter="\t")
+        for row in reader:
+            if len(row) < 23:
+                continue
+            if row[0].strip() == "ENTITYA":
+                continue
+            mod = row[9].strip().lower()
+            if mod not in ("phosphorylation", "dephosphorylation"):
+                continue
+            if row[3].strip().upper() != "UNIPROT" or row[7].strip().upper() != "UNIPROT":
+                continue
+
+            enz_u = row[2].strip().split("-")[0]
+            sub_u_raw = row[6].strip()
+            if not enz_u or not sub_u_raw:
+                continue
+            enz_gene = uniprot_to_gene.get(enz_u) or row[0].strip() or enz_u
+
+            raw_eff = row[8].strip().lower()
+            if raw_eff.startswith("up-regulates"):
+                effect = "up-regulates"
+            elif raw_eff.startswith("down-regulates"):
+                effect = "down-regulates"
+            else:
+                effect = None
+
+            pmid_raw = row[21].strip()
+            pmids = [pmid_raw] if pmid_raw.isdigit() else []
+
+            raw_res = row[10].strip()
+            if not raw_res:
+                continue
+            for res_tok in raw_res.split(";"):
+                m = SIGNOR_RES_RE.match(res_tok.strip())
+                if not m:
+                    continue
+                pos = int(m.group(2))
+                sub_u = sub_u_raw if (sub_u_raw, pos) in sites else sub_u_raw.split("-")[0]
+                if (sub_u, pos) not in sites:
+                    continue
+                add_link(sub_u, pos, enz_u, enz_gene, mod, ["SIGNOR_Live"], pmids, effect=effect)
+                signor_kept += 1
+    log(f"Live SIGNOR: matched {signor_kept:,} site-level phosphorylation/dephosphorylation rows.")
+
+    # 3) UniProtKB ft_mod_res (CC-BY 4.0)
+    log(f"Parsing UniProtKB ft_mod_res from {UNIPROT_MOD_RES_PATH}...")
+    uniprot_kept = 0
+    with open(UNIPROT_MOD_RES_PATH, "r", encoding="utf-8", errors="replace") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        for r in reader:
+            sub_u = (r.get("Entry") or "").strip()
+            ft = r.get("Modified residue") or ""
+            if not sub_u or not ft:
+                continue
+            for m in UNIPROT_MOD_RES_RE.finditer(ft):
+                pos = int(m.group(1))
+                note = m.group(2)
+                evidence = m.group(3) or ""
+                if not note.startswith(("Phosphoserine", "Phosphothreonine", "Phosphotyrosine")):
+                    continue
+                if (sub_u, pos) not in sites:
+                    continue
+                bm = UNIPROT_BY_RE.search(note)
+                if not bm:
+                    continue
+                enzymes = _resolve_uniprot_kinase_phrase(
+                    bm.group(1),
+                    sub_u,
+                    gene_upper_to_uniprot,
+                    syn_upper_to_uniprot,
+                    uniprot_to_gene,
+                )
+                if not enzymes:
+                    continue
+                pmids = UNIPROT_PMID_RE.findall(evidence)
+                for enz_u, enz_gene in enzymes:
+                    add_link(sub_u, pos, enz_u, enz_gene, "phosphorylation", ["UniProtKB"], pmids)
+                    uniprot_kept += 1
+    log(f"UniProtKB ft_mod_res: matched {uniprot_kept:,} curated kinase-substrate site annotations.")
+
+    # Finalize deduplicated rows
+    ks_rows = []
+    site_kinases = defaultdict(set)
+    permissive_count = 0
+    academic_count = 0
+    effect_count = 0
+
+    for rec in merged.values():
+        sorted_sources = sorted(rec["sources"], key=lambda s: (SOURCE_RANK.get(s, 99), s))
+        tier = "permissive" if any(s in PERMISSIVE_CANONICAL_SOURCES for s in sorted_sources) else "academic"
+        if tier == "permissive":
+            permissive_count += 1
+        else:
+            academic_count += 1
+
+        effect = None
+        if rec["effects"]:
+            effect = max(rec["effects"].items(), key=lambda kv: (kv[1], kv[0]))[0]
+            effect_count += 1
+
+        sorted_pmids = sorted(rec["pmids"])
+        pmids_str = ";".join(sorted_pmids) if sorted_pmids else None
+        curation_effort = max(len(sorted_pmids), len(sorted_sources))
+
+        ks_rows.append((
+            rec["site_id"],
+            rec["substrate_uniprot"],
+            rec["position"],
+            rec["residue"],
+            rec["enzyme_uniprot"],
+            rec["enzyme_gene"],
+            rec["modification"],
+            ";".join(sorted_sources),
+            pmids_str,
+            curation_effort,
+            tier,
+            effect,
+        ))
+        site_kinases[(rec["substrate_uniprot"], rec["position"])].add(rec["enzyme_gene"])
 
     for key, kset in site_kinases.items():
         sites[key]["kinase_count"] = len(kset)
@@ -1302,13 +1681,16 @@ def load_omnipath_kinases(conn: sqlite3.Connection, sites: dict) -> None:
         INSERT INTO kinase_substrates (
             site_id, substrate_uniprot, position, residue,
             enzyme_uniprot, enzyme_gene, modification, sources,
-            references_pmids, curation_effort
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            references_pmids, curation_effort, license_tier, effect
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         ks_rows,
     )
     conn.commit()
-    log(f"Inserted {len(ks_rows):,} OmniPath kinase-substrate links across {len(site_kinases):,} sites.")
+    log(
+        f"Inserted {len(ks_rows):,} clean kinase-substrate links across {len(site_kinases):,} sites "
+        f"(permissive={permissive_count:,}, academic={academic_count:,}, with_effect={effect_count:,})."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1482,6 +1864,9 @@ def finalize_database(conn: sqlite3.Connection) -> None:
             ), 0),
             variant_near_site_count = COALESCE((
                 SELECT COUNT(*) FROM disease_variants v WHERE v.uniprot = proteins.uniprot
+            ), 0),
+            known_substrate_count = COALESCE((
+                SELECT COUNT(*) FROM kinase_substrates ks WHERE ks.enzyme_uniprot = proteins.uniprot
             ), 0);
 
         UPDATE species SET
@@ -1518,7 +1903,7 @@ def main() -> None:
     try:
         conn.executescript(SCHEMA_SQL)
         seed_reference_tables(conn)
-        known_uniprots, gene_to_uniprot, synonym_to_uniprot = load_uniprot_proteins(conn)
+        known_uniprots, gene_to_uniprot, synonym_to_uniprot, uniprot_to_gene = load_uniprot_proteins(conn)
 
         sites, ochoa_lengths = load_ochoa_sites()
         cfp_rows = merge_van_gerwen(sites)
@@ -1528,7 +1913,7 @@ def main() -> None:
         insert_missing_proteins(conn, known_uniprots, sites, merged_lengths, ogata_genes)
 
         load_humsavar_variants(conn, sites)
-        load_omnipath_kinases(conn, sites)
+        load_clean_kinase_substrates(conn, sites, gene_to_uniprot, synonym_to_uniprot, uniprot_to_gene)
         load_ptmsigdb(conn, sites)
 
         write_core_tables(conn, sites, cfp_rows, ppi_rows)

@@ -9,7 +9,8 @@ import SiteInspector from '../components/SiteInspector';
 import CellularFunctionTab from '../components/CellularFunctionTab';
 import PpiTab from '../components/PpiTab';
 import RegulationTab from '../components/RegulationTab';
-import VariantsKinasesTab from '../components/VariantsKinasesTab';
+import KinaseSignalingTab from '../components/KinaseSignalingTab';
+import VariantsTab from '../components/VariantsTab';
 
 export default function ProteinPage() {
   const { uniprot } = useParams();
@@ -18,9 +19,10 @@ export default function ProteinPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [afkSummary, setAfkSummary] = useState(null);
 
   const [selectedSite, setSelectedSite] = useState(null);
-  const [activeTab, setActiveTab] = useState('sites'); // sites | cellfunc | ppi | regulation | variants
+  const [activeTab, setActiveTab] = useState('sites'); // sites | cellfunc | ppi | regulation | kinases | variants
   const [expandSummary, setExpandSummary] = useState(false);
   const [siteFilter, setSiteFilter] = useState('');
   const [siteSort, setSiteSort] = useState({ key: 'functional_score', dir: 'desc' });
@@ -32,6 +34,7 @@ export default function ProteinPage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setAfkSummary(null);
     setHighlightPpiIn3D(false);
 
     api
@@ -52,6 +55,15 @@ export default function ProteinPage() {
           )[0];
         }
         setSelectedSite(initial || null);
+
+        // Fetch AlphaFold Kinome enzyme summary in background
+        const resolvedAcc = res?.protein?.uniprot || uniprot;
+        api
+          .getAlphaFoldKinomeSummary(resolvedAcc)
+          .then((summaryRes) => {
+            if (!cancelled) setAfkSummary(summaryRes);
+          })
+          .catch(() => {});
       })
       .catch((err) => {
         if (!cancelled) setError(err.message || 'Failed to load protein record.');
@@ -86,7 +98,11 @@ export default function ProteinPage() {
   const partnerInPpi = data?.partner_in_ppi || [];
   const variants = data?.variants || [];
   const kinases = data?.kinases || [];
+  const knownSubstrates = data?.known_substrates || [];
   const signatures = data?.signatures || [];
+  const isKinase = Boolean(
+    afkSummary?.is_kinase || knownSubstrates.length > 0 || (protein?.known_substrate_count ?? 0) > 0
+  );
 
   const filteredSortedSites = useMemo(() => {
     const q = siteFilter.trim().toLowerCase();
@@ -159,6 +175,23 @@ export default function ProteinPage() {
             <div className="protein-title-row">
               <h1 className="protein-gene-title">{protein.gene_name || protein.uniprot}</h1>
               <span className="protein-uniprot-badge">{protein.uniprot}</span>
+              {isKinase && (
+                <span
+                  className="kinase-header-badge"
+                  title={
+                    afkSummary?.kinase_description ||
+                    'Protein kinase / phosphatase with curated or AlphaFold Kinome substrates'
+                  }
+                >
+                  Kinase
+                  {afkSummary?.kinase_group && (
+                    <span className="mono" style={{ fontWeight: 500, opacity: 0.9 }}>
+                      · {afkSummary.kinase_group}
+                      {afkSummary.kinase_family ? ` / ${afkSummary.kinase_family}` : ''}
+                    </span>
+                  )}
+                </span>
+              )}
               {protein.entry_name && (
                 <span className="mono text-xs text-subtle">{protein.entry_name}</span>
               )}
@@ -290,7 +323,7 @@ export default function ProteinPage() {
         />
       </section>
 
-      {/* 5 Clean Data Tabs */}
+      {/* 6 Clean Data Tabs */}
       <nav className="tabs-bar" aria-label="Protein data modalities">
         <button
           type="button"
@@ -323,16 +356,28 @@ export default function ProteinPage() {
           className={`tab-btn ${activeTab === 'regulation' ? 'active' : ''}`}
           onClick={() => setActiveTab('regulation')}
         >
-          Condition-Specific Regulation
+          Condition Regulation
           <span className="tab-count">qPTM</span>
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'kinases' ? 'active' : ''}`}
+          onClick={() => setActiveTab('kinases')}
+        >
+          Kinase Signaling
+          <span className="tab-count">
+            {kinases.length + knownSubstrates.length > 0
+              ? kinases.length + knownSubstrates.length
+              : 'AFK'}
+          </span>
         </button>
         <button
           type="button"
           className={`tab-btn ${activeTab === 'variants' ? 'active' : ''}`}
           onClick={() => setActiveTab('variants')}
         >
-          Disease Variants &amp; Kinases
-          <span className="tab-count">{variants.length + kinases.length}</span>
+          Disease Variants
+          <span className="tab-count">{variants.length}</span>
         </button>
       </nav>
 
@@ -505,12 +550,25 @@ export default function ProteinPage() {
         />
       )}
 
-      {/* Tab 5: Disease Variants & Kinases */}
+      {/* Tab 5: Kinase Signaling (AlphaFold Kinome + Clean Curated Kinases & Substrates) */}
+      {activeTab === 'kinases' && (
+        <KinaseSignalingTab
+          uniprot={protein.uniprot}
+          protein={protein}
+          sites={sites}
+          kinases={kinases}
+          knownSubstrates={knownSubstrates}
+          afkSummary={afkSummary}
+          selectedSite={selectedSite}
+          onSelectSite={handleSelectSite}
+        />
+      )}
+
+      {/* Tab 6: Disease Variants (UniProt humsavar + Live EBI Variation) */}
       {activeTab === 'variants' && (
-        <VariantsKinasesTab
+        <VariantsTab
           uniprot={protein.uniprot}
           variants={variants}
-          kinases={kinases}
           selectedSite={selectedSite}
         />
       )}

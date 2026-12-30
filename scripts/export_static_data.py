@@ -41,6 +41,7 @@ SEARCH_FIELDS = [
     "cell_func_site_count",
     "ppi_reg_count",
     "variant_near_site_count",
+    "known_substrate_count",
 ]
 
 EXPLORE_FIELDS = [
@@ -220,6 +221,12 @@ def export_stats(conn: sqlite3.Connection) -> dict[str, Any]:
             "SELECT COUNT(*) FROM disease_variants WHERE clinical_significance = 'LP/P'"
         ).fetchone()[0],
         "kinase_substrate_links": conn.execute("SELECT COUNT(*) FROM kinase_substrates").fetchone()[0],
+        "permissive_kinase_links": conn.execute(
+            "SELECT COUNT(*) FROM kinase_substrates WHERE license_tier = 'permissive'"
+        ).fetchone()[0],
+        "enzymes_with_substrates": conn.execute(
+            "SELECT COUNT(DISTINCT enzyme_uniprot) FROM kinase_substrates WHERE enzyme_uniprot IS NOT NULL"
+        ).fetchone()[0],
         "ptmsigdb_signatures": conn.execute("SELECT COUNT(*) FROM ptmsigdb_signatures").fetchone()[0],
     }
 
@@ -260,7 +267,8 @@ def export_stats(conn: sqlite3.Connection) -> dict[str, Any]:
             SELECT
                 uniprot, gene_name, entry_name, protein_name, length,
                 site_count, high_score_site_count, max_functional_score,
-                cell_func_site_count, ppi_reg_count, variant_near_site_count
+                cell_func_site_count, ppi_reg_count, variant_near_site_count,
+                known_substrate_count
             FROM proteins
             WHERE UPPER(gene_name) = UPPER(?)
             ORDER BY site_count DESC
@@ -307,7 +315,7 @@ def export_search_index(conn: sqlite3.Connection) -> dict[str, Any]:
         SELECT
             uniprot, gene_name, gene_synonyms, entry_name, protein_name,
             site_count, max_functional_score, cell_func_site_count,
-            ppi_reg_count, variant_near_site_count
+            ppi_reg_count, variant_near_site_count, known_substrate_count
         FROM proteins
         ORDER BY COALESCE(site_count, 0) DESC, COALESCE(gene_name, '') ASC, uniprot ASC
         """
@@ -325,6 +333,7 @@ def export_search_index(conn: sqlite3.Connection) -> dict[str, Any]:
                 int_or_zero(r["cell_func_site_count"]),
                 int_or_zero(r["ppi_reg_count"]),
                 int_or_zero(r["variant_near_site_count"]),
+                int_or_zero(r["known_substrate_count"]),
             ]
         )
     return {"fields": SEARCH_FIELDS, "rows": rows}
@@ -452,7 +461,7 @@ def _format_partner_ppi(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def export_protein_buckets(conn: sqlite3.Connection) -> tuple[int, int, int, str]:
-    # Identify all proteins with >=1 site OR appearing in ppi_regulations (as X or Y)
+    # Identify all proteins with >=1 site, >=1 known substrate, OR appearing in ppi_regulations (as X or Y)
     included_proteins: dict[str, dict[str, Any]] = {}
     cursor = conn.execute(
         """
@@ -461,9 +470,10 @@ def export_protein_buckets(conn: sqlite3.Connection) -> tuple[int, int, int, str
             protein_name, length, subcellular_location, function_summary,
             domains_json, site_count, high_score_site_count,
             max_functional_score, cell_func_site_count, ppi_reg_count,
-            variant_near_site_count
+            variant_near_site_count, known_substrate_count
         FROM proteins
         WHERE site_count > 0
+           OR known_substrate_count > 0
            OR uniprot IN (SELECT DISTINCT uniprot_x FROM ppi_regulations WHERE uniprot_x IS NOT NULL)
            OR uniprot IN (SELECT DISTINCT uniprot_y FROM ppi_regulations WHERE uniprot_y IS NOT NULL)
         ORDER BY uniprot ASC
@@ -490,6 +500,7 @@ def export_protein_buckets(conn: sqlite3.Connection) -> tuple[int, int, int, str
                 "cell_func_site_count": int_or_zero(r["cell_func_site_count"]),
                 "ppi_reg_count": int_or_zero(r["ppi_reg_count"]),
                 "variant_near_site_count": int_or_zero(r["variant_near_site_count"]),
+                "known_substrate_count": int_or_zero(r["known_substrate_count"]),
             },
             keep_none_keys={"max_functional_score"},
         )
@@ -501,6 +512,7 @@ def export_protein_buckets(conn: sqlite3.Connection) -> tuple[int, int, int, str
             "partner_in_ppi": [],
             "variants": [],
             "kinases": [],
+            "known_substrates": [],
             "signatures": [],
         }
 
@@ -577,13 +589,13 @@ def export_protein_buckets(conn: sqlite3.Connection) -> tuple[int, int, int, str
             d.pop("uniprot", None)
             entry["variants"].append(compact_dict(d))
 
-    # 5) Kinase substrates
+    # 5) Kinase substrates (upstream kinases/phosphatases acting on this protein's sites)
     for r in conn.execute(
         """
         SELECT
             id, site_id, substrate_uniprot, position, residue,
             enzyme_uniprot, enzyme_gene, modification, sources,
-            references_pmids, curation_effort
+            references_pmids, curation_effort, license_tier, effect
         FROM kinase_substrates
         ORDER BY
             substrate_uniprot ASC,
@@ -603,6 +615,61 @@ def export_protein_buckets(conn: sqlite3.Connection) -> tuple[int, int, int, str
                 pmids = [x for x in re.split(r"[;,|\s]+", str(raw_pmids)) if x.isdigit()][:3]
                 d["references_pmids"] = ";".join(pmids) if pmids else None
             entry["kinases"].append(compact_dict(d))
+
+    # 5b) Reverse lookup: known_substrates catalyzed by this protein (enzyme -> substrates, capped at 500)
+    for r in conn.execute(
+        """
+        SELECT
+            ks.enzyme_uniprot,
+            ks.site_id,
+            ks.substrate_uniprot,
+            COALESCE(p.gene_name, ks.substrate_uniprot) AS substrate_gene,
+            ks.position,
+            ks.residue,
+            s.functional_score,
+            ks.modification,
+            ks.effect,
+            ks.sources,
+            ks.license_tier,
+            ks.references_pmids
+        FROM kinase_substrates ks
+        LEFT JOIN ptm_sites s ON ks.site_id = s.site_id
+        LEFT JOIN proteins p ON ks.substrate_uniprot = p.uniprot
+        WHERE ks.enzyme_uniprot IS NOT NULL
+        ORDER BY
+            ks.enzyme_uniprot ASC,
+            s.functional_score DESC NULLS LAST,
+            substrate_gene ASC,
+            ks.position ASC
+        """
+    ):
+        entry = included_proteins.get(r["enzyme_uniprot"])
+        if entry is None:
+            continue
+        if len(entry["known_substrates"]) >= 500:
+            continue
+        raw_pmids = r["references_pmids"]
+        pmids_str = None
+        if raw_pmids:
+            pmids = [x for x in re.split(r"[;,|\s]+", str(raw_pmids)) if x.isdigit()][:3]
+            pmids_str = ";".join(pmids) if pmids else None
+        entry["known_substrates"].append(
+            compact_dict(
+                {
+                    "site_id": r["site_id"],
+                    "substrate_uniprot": r["substrate_uniprot"],
+                    "substrate_gene": r["substrate_gene"],
+                    "position": r["position"],
+                    "residue": r["residue"],
+                    "functional_score": round_opt(r["functional_score"], 4),
+                    "modification": r["modification"],
+                    "effect": r["effect"],
+                    "sources": r["sources"],
+                    "license_tier": r["license_tier"],
+                    "references_pmids": pmids_str,
+                }
+            )
+        )
 
     # 6) PTMsigDB signatures
     for r in conn.execute(
@@ -630,6 +697,7 @@ def export_protein_buckets(conn: sqlite3.Connection) -> tuple[int, int, int, str
             "partner_in_ppi",
             "variants",
             "kinases",
+            "known_substrates",
             "signatures",
         ):
             if payload[aux_key]:

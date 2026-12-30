@@ -128,6 +128,12 @@ const alphaFoldCifCache = new Map();
 const qptmProteinCache = new Map();
 const qptmSiteCache = new Map();
 const ebiVariantsCache = new Map();
+const afkProteinCache = new Map();
+const afkSiteCache = new Map();
+const afkSummaryCache = new Map();
+const afkSubstratesCache = new Map();
+
+const AFK_API_BASE = 'https://alphafold.ebi.ac.uk/api';
 
 function loadSearchIndex() {
   if (!searchIndexPromise) {
@@ -613,6 +619,7 @@ export const api = {
         partner_in_ppi: record.partner_in_ppi || [],
         variants: record.variants || [],
         kinases: record.kinases || [],
+        known_substrates: record.known_substrates || [],
         signatures: record.signatures || [],
       };
     }
@@ -1343,7 +1350,284 @@ export const api = {
     ebiVariantsCache.set(acc, p);
     return p;
   },
+
+  /**
+   * AlphaFold Kinome (Google DeepMind & EMBL-EBI, Dec 2026, CC BY-NC 4.0)
+   * Direct-CORS REST client against https://alphafold.ebi.ac.uk/api
+   */
+  getAlphaFoldKinomeProtein: (uniprot) => {
+    const acc = String(uniprot || '').trim().toUpperCase();
+    if (!acc) return Promise.resolve({ available: false, uniprot: '', license: null, results: [] });
+    if (afkProteinCache.has(acc)) return afkProteinCache.get(acc);
+
+    const p = (async () => {
+      try {
+        const res = await fetch(
+          `${AFK_API_BASE}/kinase-annotations/${encodeURIComponent(acc)}`,
+          { headers: { Accept: 'application/json' } }
+        );
+        if (res.status === 404) {
+          return { available: false, uniprot: acc, license: null, results: [] };
+        }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const raw = await res.json();
+        const results = Array.isArray(raw?.results) ? raw.results : [];
+        return {
+          available: results.length > 0,
+          uniprot: acc,
+          license: raw?.license || null,
+          results,
+        };
+      } catch (err) {
+        afkProteinCache.delete(acc);
+        return {
+          available: false,
+          uniprot: acc,
+          license: null,
+          results: [],
+          error: `AlphaFold Kinome API unavailable: ${err.message}`,
+        };
+      }
+    })();
+
+    afkProteinCache.set(acc, p);
+    return p;
+  },
+
+  getAlphaFoldKinomeSite: (uniprot, position) => {
+    const acc = String(uniprot || '').trim().toUpperCase();
+    const pos = toInt(position);
+    if (!acc || pos === null) {
+      return Promise.resolve({
+        available: false,
+        uniprot: acc,
+        position: pos,
+        license: null,
+        result: null,
+      });
+    }
+
+    // If full protein is already cached, serve directly from protein cache
+    if (afkProteinCache.has(acc)) {
+      return afkProteinCache.get(acc).then((prot) => {
+        const match =
+          (prot?.results || []).find((r) => Number(r.unp_residue_number) === pos) || null;
+        return {
+          available: Boolean(match),
+          uniprot: acc,
+          position: pos,
+          license: prot?.license || null,
+          result: match,
+        };
+      });
+    }
+
+    const cacheKey = `${acc}:${pos}`;
+    if (afkSiteCache.has(cacheKey)) return afkSiteCache.get(cacheKey);
+
+    const p = (async () => {
+      try {
+        const res = await fetch(
+          `${AFK_API_BASE}/kinase-annotations/${encodeURIComponent(acc)}?residue=${encodeURIComponent(pos)}`,
+          { headers: { Accept: 'application/json' } }
+        );
+        if (res.status === 404) {
+          return { available: false, uniprot: acc, position: pos, license: null, result: null };
+        }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const raw = await res.json();
+        const results = Array.isArray(raw?.results) ? raw.results : [];
+        const match =
+          results.find((r) => Number(r.unp_residue_number) === pos) || results[0] || null;
+        return {
+          available: Boolean(match),
+          uniprot: acc,
+          position: pos,
+          license: raw?.license || null,
+          result: match,
+        };
+      } catch (err) {
+        afkSiteCache.delete(cacheKey);
+        return {
+          available: false,
+          uniprot: acc,
+          position: pos,
+          license: null,
+          result: null,
+          error: `AlphaFold Kinome API unavailable: ${err.message}`,
+        };
+      }
+    })();
+
+    afkSiteCache.set(cacheKey, p);
+    return p;
+  },
+
+  getAlphaFoldKinomeSummary: (uniprot) => {
+    const acc = String(uniprot || '').trim().toUpperCase();
+    if (!acc) return Promise.resolve({ is_kinase: false });
+    if (afkSummaryCache.has(acc)) return afkSummaryCache.get(acc);
+
+    const p = (async () => {
+      try {
+        const res = await fetch(
+          `${AFK_API_BASE}/kinase-summary/${encodeURIComponent(acc)}`,
+          { headers: { Accept: 'application/json' } }
+        );
+        if (res.status === 404) {
+          return { is_kinase: false };
+        }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const raw = await res.json();
+        return {
+          is_kinase: true,
+          ...raw,
+        };
+      } catch (err) {
+        afkSummaryCache.delete(acc);
+        return { is_kinase: false, error: err.message };
+      }
+    })();
+
+    afkSummaryCache.set(acc, p);
+    return p;
+  },
+
+  getAlphaFoldKinomeSubstrates: (
+    uniprot,
+    { limit = 50, offset = 0, confidenceThreshold = '' } = {}
+  ) => {
+    const acc = String(uniprot || '').trim().toUpperCase();
+    if (!acc) {
+      return Promise.resolve({ available: false, uniprot: '', total: 0, license: null, results: [] });
+    }
+    const conf = String(confidenceThreshold || '').trim().toLowerCase();
+    const cacheKey = `${acc}:${limit}:${offset}:${conf}`;
+    if (afkSubstratesCache.has(cacheKey)) return afkSubstratesCache.get(cacheKey);
+
+    const p = (async () => {
+      try {
+        const params = new URLSearchParams({
+          limit: String(limit),
+          offset: String(offset),
+        });
+        if (conf) {
+          params.set('confidence_threshold', conf);
+        }
+        const res = await fetch(
+          `${AFK_API_BASE}/kinase-substrates/${encodeURIComponent(acc)}?${params.toString()}`,
+          { headers: { Accept: 'application/json' } }
+        );
+        if (res.status === 404) {
+          return { available: false, uniprot: acc, total: 0, license: null, results: [] };
+        }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const raw = await res.json();
+        const results = Array.isArray(raw?.results) ? raw.results : [];
+        return {
+          available: true,
+          uniprot: acc,
+          total: Number(raw?.total ?? results.length),
+          license: raw?.license || null,
+          results,
+        };
+      } catch (err) {
+        afkSubstratesCache.delete(cacheKey);
+        return {
+          available: false,
+          uniprot: acc,
+          total: 0,
+          license: null,
+          results: [],
+          error: `AlphaFold Kinome substrates unavailable: ${err.message}`,
+        };
+      }
+    })();
+
+    afkSubstratesCache.set(cacheKey, p);
+    return p;
+  },
 };
+
+/* --- AlphaFold Kinome Trust Tiers & Kinase Group Palettes --- */
+
+export const AFK_TRUST_TIERS = [
+  {
+    key: 'very high',
+    label: 'Very High',
+    range: '≥ 2.75',
+    color: '#0F766E',
+    bg: '#F0FDFA',
+    border: '#99F6E4',
+    desc: 'Top 1–3 candidates typically contain the true kinase (median rank 5/372).',
+  },
+  {
+    key: 'high',
+    label: 'High',
+    range: '2.25–2.75',
+    color: '#0369A1',
+    bg: '#F0F9FF',
+    border: '#BAE6FD',
+    desc: 'Strong 3D catalytic compatibility signal (median true-kinase rank 8/372).',
+  },
+  {
+    key: 'medium',
+    label: 'Medium',
+    range: '1.75–2.25',
+    color: '#B45309',
+    bg: '#FFFBEB',
+    border: '#FDE68A',
+    desc: 'Moderate confidence; prioritize kinases co-expressed in the relevant compartment.',
+  },
+  {
+    key: 'low',
+    label: 'Low',
+    range: '1.25–1.75',
+    color: '#C2410C',
+    bg: '#FFF7ED',
+    border: '#FED7AA',
+    desc: 'Low ensemble confidence; check for a single standout kinase (P ≥ 0.25).',
+  },
+  {
+    key: 'very low',
+    label: 'Very Low',
+    range: '< 1.25',
+    color: '#64748B',
+    bg: '#F1F5F9',
+    border: '#CBD5E1',
+    desc: 'Abstain tier unless a single standout kinase exceeds P(k,s) ≥ 0.25.',
+  },
+];
+
+export function getAfkTierMeta(classification) {
+  const norm = String(classification || '').trim().toLowerCase();
+  return AFK_TRUST_TIERS.find((t) => t.key === norm) || AFK_TRUST_TIERS[4];
+}
+
+export const KINASE_GROUP_COLORS = {
+  CMGC: '#0F766E',     // deep teal
+  AGC: '#1D4ED8',      // cobalt blue
+  CAMK: '#B45309',     // ochre amber
+  CK1: '#0E7490',      // cyan-slate
+  STE: '#4338CA',      // indigo
+  TKL: '#6D28D9',      // muted violet
+  Atypical: '#B91C1C', // vermilion
+  Other: '#475569',    // slate
+  TK: '#9D174D',       // crimson
+  RGC: '#047857',      // emerald
+};
+
+export function kinaseGroupColor(group) {
+  return KINASE_GROUP_COLORS[group] || '#475569';
+}
 
 /* --- Scientific Color & Formatting Utilities --- */
 

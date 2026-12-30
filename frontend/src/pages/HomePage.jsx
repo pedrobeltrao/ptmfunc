@@ -72,9 +72,11 @@ export default function HomePage() {
             </h1>
             <p className="home-lead">
               PTMfunc integrates large-scale mass-spectrometry functional scores, evolutionary
-              conservation, AlphaFold 3D structure context, cellular process predictions,
-              phosphorylation-dependent protein interactions, disease variants, and live
-              condition-specific regulation into a single analytical workspace.
+              conservation, AlphaFold 3D structure context,{' '}
+              <strong>AlphaFold Kinome</strong> 3D kinase–substrate predictions (372 active human
+              S/T kinases), cellular process predictions, phosphorylation-dependent protein
+              interactions, disease variants, and live condition-specific regulation into a single
+              analytical workspace.
             </p>
 
             <div className="home-search-area">
@@ -85,8 +87,9 @@ export default function HomePage() {
                   { label: 'TP53', to: '/protein/P04637' },
                   { label: 'TP53 S15', to: '/protein/P04637?site=15' },
                   { label: 'SMARCC2', to: '/protein/Q8TAQ2' },
-                  { label: 'TUBB2B S172', to: '/protein/Q9BVA1?site=172' },
-                  { label: 'CTNNB1 S45', to: '/protein/P35222?site=45' },
+                  { label: 'KHSRP', to: '/protein/Q92945' },
+                  { label: 'CDK2 (Kinase)', to: '/protein/P24941' },
+                  { label: 'ATM (Kinase)', to: '/protein/Q13315' },
                 ].map((ex) => (
                   <button
                     key={ex.label}
@@ -184,13 +187,13 @@ export default function HomePage() {
                   ? formatNumber(summary.kinase_substrate_links)
                   : '—'}
               </div>
-              <div className="metric-label">Kinase–Substrate Links</div>
-              <div className="metric-sub">OmniPath · PTMsigDB · qPTM 3.0</div>
+              <div className="metric-label">Curated Kinase–Substrate Links</div>
+              <div className="metric-sub">SIGNOR · UniProtKB · OmniPath Clean</div>
             </div>
             <div className="metric-cell">
-              <div className="metric-value">AFDB v6</div>
-              <div className="metric-label">3D Structural Mapping</div>
-              <div className="metric-sub">On-demand AlphaFold + EBI Variation</div>
+              <div className="metric-value">372 Kinases</div>
+              <div className="metric-label">AlphaFold Kinome &amp; AFDB v6</div>
+              <div className="metric-sub">Live 3D S/T predictions (CC BY-NC 4.0)</div>
             </div>
           </div>
         </div>

@@ -1,0 +1,1502 @@
+import React, { useEffect, useState, useMemo } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  ExternalLink,
+  AlertTriangle,
+  Info,
+  CheckCircle2,
+  ArrowUpDown,
+  ChevronDown,
+  Sparkles,
+} from 'lucide-react';
+import {
+  api,
+  AFK_TRUST_TIERS,
+  getAfkTierMeta,
+  kinaseGroupColor,
+  formatNumber,
+  formatScore,
+} from '../api';
+import { ScoreBar } from './ScoreBadge';
+
+function parsePmids(raw) {
+  return String(raw || '')
+    .split(/[;,|\s]+/)
+    .filter((x) => /^\d+$/.test(x))
+    .slice(0, 3);
+}
+
+function parseSources(raw) {
+  return String(raw || '')
+    .split(/[;,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function effectTag(effect) {
+  const e = String(effect || '').trim().toLowerCase();
+  if (!e) return null;
+  if (e.includes('up-reg') || e.includes('upreg') || e.includes('activat')) {
+    return <span className="tag tag-teal">{effect}</span>;
+  }
+  if (e.includes('down-reg') || e.includes('downreg') || e.includes('inhibit')) {
+    return <span className="tag tag-red">{effect}</span>;
+  }
+  return <span className="tag tag-muted">{effect}</span>;
+}
+
+function licenseTag(tier) {
+  const t = String(tier || '').trim().toLowerCase();
+  if (t === 'permissive') {
+    return (
+      <span className="tag tag-teal" title="CC-BY 4.0 / CC0 / BSD / NAR Open Access">
+        Permissive
+      </span>
+    );
+  }
+  if (t === 'academic') {
+    return (
+      <span className="tag tag-amber" title="Academic clean reuse (CC-BY-NC / HPRD / ELM / PhosphoNetworks)">
+        Academic
+      </span>
+    );
+  }
+  return <span className="tag tag-muted">{tier || 'Curated'}</span>;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Interactive SVG Horizontal Bar Chart of Top 15 AlphaFold Kinome Kinases    */
+/* -------------------------------------------------------------------------- */
+
+function AfkTopKinasesChart({ kinases = [], curatedMatchSet, onNavigateProtein }) {
+  const [hoverIdx, setHoverIdx] = useState(null);
+
+  const top15 = useMemo(() => {
+    return [...kinases]
+      .sort((a, b) => Number(b.score || 0) - Number(a.score || 0))
+      .slice(0, 15);
+  }, [kinases]);
+
+  const uniqueGroups = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    for (const k of top15) {
+      const g = k.kinase_group || 'Other';
+      if (!seen.has(g)) {
+        seen.add(g);
+        list.push(g);
+      }
+    }
+    return list;
+  }, [top15]);
+
+  if (top15.length === 0) {
+    return (
+      <div className="state-box">No kinase probability scores returned for this residue.</div>
+    );
+  }
+
+  const maxScore = Math.max(0.5, ...top15.map((k) => Number(k.score || 0)));
+  const axisMax = maxScore <= 0.65 ? 0.75 : 1.0;
+  const ticks = axisMax === 0.75 ? [0, 0.25, 0.5, 0.75] : [0, 0.25, 0.5, 0.75, 1.0];
+
+  const rowH = 32;
+  const padTop = 26;
+  const padBottom = 18;
+  const labelLeft = 248;
+  const barW = 360;
+  const rightArea = 212;
+  const svgW = labelLeft + barW + rightArea;
+  const svgH = padTop + top15.length * rowH + padBottom;
+
+  const hovered = hoverIdx !== null ? top15[hoverIdx] : null;
+
+  return (
+    <div className="afk-chart-wrap">
+      <div style={{ overflowX: 'auto', position: 'relative' }}>
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          width="100%"
+          style={{ minWidth: 680, maxWidth: 920, display: 'block' }}
+          role="img"
+          aria-label="Top 15 AlphaFold Kinome predicted upstream kinases"
+        >
+          {/* Axis header + vertical gridlines */}
+          <text
+            x={10}
+            y={15}
+            fontSize="10"
+            fontWeight="600"
+            fill="#64748B"
+            style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}
+          >
+            RANK · KINASE (GROUP · FAMILY)
+          </text>
+          <text
+            x={labelLeft}
+            y={15}
+            fontSize="10"
+            fontWeight="600"
+            fill="#64748B"
+            style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}
+          >
+            CALIBRATED P(k, s)
+          </text>
+          <text
+            x={labelLeft + barW + 14}
+            y={15}
+            fontSize="10"
+            fontWeight="600"
+            fill="#64748B"
+            style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}
+          >
+            SCORE &amp; CURATED EVIDENCE
+          </text>
+
+          {ticks.map((t) => {
+            const x = labelLeft + (t / axisMax) * barW;
+            return (
+              <g key={t}>
+                <line
+                  x1={x}
+                  y1={padTop - 4}
+                  x2={x}
+                  y2={padTop + top15.length * rowH}
+                  stroke="#E2E8F0"
+                  strokeDasharray={t === 0 ? undefined : '2,3'}
+                />
+                <text
+                  x={x}
+                  y={padTop + top15.length * rowH + 13}
+                  textAnchor="middle"
+                  fontSize="10"
+                  fontFamily="var(--font-mono)"
+                  fill="#64748B"
+                >
+                  {t.toFixed(2)}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Rows */}
+          {top15.map((k, idx) => {
+            const y = padTop + idx * rowH;
+            const score = Number(k.score || 0);
+            const w = Math.max(2, Math.min(barW, (score / axisMax) * barW));
+            const group = k.kinase_group || 'Other';
+            const family = k.kinase_family || '';
+            const color = kinaseGroupColor(group);
+            const accUp = String(k.kinase_accession || '').toUpperCase();
+            const nameUp = String(k.kinase_name || '').toUpperCase();
+            const isCuratedMatch =
+              curatedMatchSet.has(accUp) || (nameUp && curatedMatchSet.has(nameUp));
+            const isHovered = hoverIdx === idx;
+            const groupFamilyText = family ? `${group} · ${family}` : group;
+            const shortGroupFamily =
+              groupFamilyText.length > 18
+                ? `${groupFamilyText.slice(0, 17)}…`
+                : groupFamilyText;
+
+            return (
+              <g
+                key={`${k.kinase_accession}-${idx}`}
+                onMouseEnter={() => setHoverIdx(idx)}
+                onMouseLeave={() => setHoverIdx(null)}
+                style={{ cursor: 'pointer' }}
+                onClick={() => {
+                  if (k.kinase_accession) {
+                    onNavigateProtein(k.kinase_accession);
+                  }
+                }}
+              >
+                {/* Hover / alternating row background */}
+                <rect
+                  x={0}
+                  y={y}
+                  width={svgW}
+                  height={rowH}
+                  rx={3}
+                  fill={isHovered ? '#F0FDFA' : idx % 2 === 1 ? '#F8FAFC' : 'transparent'}
+                />
+
+                {/* Rank */}
+                <text
+                  x={10}
+                  y={y + 20}
+                  fontSize="11"
+                  fontFamily="var(--font-mono)"
+                  fontWeight="600"
+                  fill={idx < 3 ? '#0F172A' : '#64748B'}
+                >
+                  #{idx + 1}
+                </text>
+
+                {/* Clickable Kinase Name */}
+                <text
+                  x={38}
+                  y={y + 20}
+                  fontSize="12"
+                  fontWeight="600"
+                  fill="#0F766E"
+                  style={{ textDecoration: isHovered ? 'underline' : 'none' }}
+                >
+                  {k.kinase_name || k.kinase_accession}
+                </text>
+
+                {/* Group · Family Tag */}
+                <text
+                  x={124}
+                  y={y + 20}
+                  fontSize="10.5"
+                  fill="#64748B"
+                >
+                  {shortGroupFamily}
+                </text>
+
+                {/* Bar background track */}
+                <rect
+                  x={labelLeft}
+                  y={y + 9}
+                  width={barW}
+                  height={14}
+                  rx={3}
+                  fill="#EEF2F6"
+                />
+
+                {/* Calibrated P(k,s) bar */}
+                <rect
+                  x={labelLeft}
+                  y={y + 9}
+                  width={w}
+                  height={14}
+                  rx={3}
+                  fill={color}
+                  fillOpacity={isHovered ? 1 : 0.88}
+                />
+
+                {/* Numeric score */}
+                <text
+                  x={labelLeft + barW + 14}
+                  y={y + 20}
+                  fontSize="12"
+                  fontFamily="var(--font-mono)"
+                  fontWeight="600"
+                  fill="#0F172A"
+                >
+                  {score.toFixed(2)}
+                </text>
+
+                {/* Curated Match green badge */}
+                {isCuratedMatch && (
+                  <g transform={`translate(${labelLeft + barW + 62}, ${y + 6})`}>
+                    <rect
+                      x={0}
+                      y={0}
+                      width={106}
+                      height={20}
+                      rx={3}
+                      fill="#ECFDF5"
+                      stroke="#6EE7B7"
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={53}
+                      y={13.5}
+                      textAnchor="middle"
+                      fontSize="10.5"
+                      fontWeight="600"
+                      fill="#047857"
+                    >
+                      ✓ Curated Match
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      {/* Hover detail bar + Kinase Group color legend */}
+      <div className="afk-chart-footer">
+        <div className="flex-row flex-wrap" style={{ gap: 12 }}>
+          {uniqueGroups.map((g) => (
+            <span key={g} className="legend-item">
+              <span
+                className="legend-dot"
+                style={{ background: kinaseGroupColor(g), borderRadius: 2 }}
+              />
+              <span>{g}</span>
+            </span>
+          ))}
+        </div>
+        <div className="text-xs text-muted" style={{ minHeight: 18 }}>
+          {hovered ? (
+            <>
+              <strong>{hovered.kinase_name}</strong>{' '}
+              <span className="mono">({hovered.kinase_accession})</span>
+              {hovered.kinase_description ? ` — ${hovered.kinase_description}` : ''} · Click row to
+              open kinase profile
+            </>
+          ) : (
+            'Hover any bar for kinase description; click any kinase to open its PTMfunc profile.'
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Main KinaseSignalingTab Component                                          */
+/* -------------------------------------------------------------------------- */
+
+export default function KinaseSignalingTab({
+  uniprot,
+  protein,
+  sites = [],
+  kinases = [],
+  knownSubstrates = [],
+  afkSummary = null,
+  selectedSite = null,
+  onSelectSite,
+}) {
+  const navigate = useNavigate();
+
+  const isKinase = Boolean(afkSummary?.is_kinase || knownSubstrates.length > 0);
+  const [mode, setMode] = useState(() =>
+    sites.length === 0 && isKinase ? 'downstream' : 'upstream'
+  );
+
+  // Reset mode cleanly when switching proteins
+  useEffect(() => {
+    setMode(sites.length === 0 && (afkSummary?.is_kinase || knownSubstrates.length > 0) ? 'downstream' : 'upstream');
+  }, [uniprot]);
+
+  // --- Upstream State (AlphaFold Kinome Protein Annotations) ---
+  const [afkData, setAfkData] = useState(null);
+  const [afkLoading, setAfkLoading] = useState(true);
+  const [localAfkPos, setLocalAfkPos] = useState(null);
+
+  // Curated upstream filters
+  const [curatedLicenseFilter, setCuratedLicenseFilter] = useState('all'); // all | permissive
+  const [curatedSelectedSiteOnly, setCuratedSelectedSiteOnly] = useState(false);
+
+  // --- Downstream State (Known Curated Substrates) ---
+  const [subSearch, setSubSearch] = useState('');
+  const [subLicenseFilter, setSubLicenseFilter] = useState('all'); // all | permissive
+  const [subSort, setSubSort] = useState({ key: 'functional_score', dir: 'desc' });
+  const [subVisibleCount, setSubVisibleCount] = useState(50);
+
+  // --- Downstream State (AlphaFold Kinome Predicted Substrates) ---
+  const [afkSubConf, setAfkSubConf] = useState(''); // '' | 'very high' | 'high' | 'medium' | 'low'
+  const [afkSubItems, setAfkSubItems] = useState([]);
+  const [afkSubTotal, setAfkSubTotal] = useState(0);
+  const [afkSubOffset, setAfkSubOffset] = useState(0);
+  const [afkSubLoading, setAfkSubLoading] = useState(false);
+  const [afkSubError, setAfkSubError] = useState(null);
+  const [afkSubLoadedOnce, setAfkSubLoadedOnce] = useState(false);
+
+  // Fetch AlphaFold Kinome upstream annotations for current protein
+  useEffect(() => {
+    let cancelled = false;
+    setAfkLoading(true);
+    setAfkData(null);
+    setLocalAfkPos(null);
+
+    api
+      .getAlphaFoldKinomeProtein(uniprot)
+      .then((res) => {
+        if (!cancelled) setAfkData(res);
+      })
+      .finally(() => {
+        if (!cancelled) setAfkLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [uniprot]);
+
+  // Reset downstream AFK substrates when protein or confidence threshold changes
+  useEffect(() => {
+    setAfkSubItems([]);
+    setAfkSubTotal(0);
+    setAfkSubOffset(0);
+    setAfkSubError(null);
+    setAfkSubLoadedOnce(false);
+    setSubVisibleCount(50);
+  }, [uniprot, afkSubConf]);
+
+  // Fetch downstream AFK predicted substrates lazily when in downstream mode
+  useEffect(() => {
+    if (mode !== 'downstream') return;
+    if (!afkSummary?.is_kinase) return;
+    if (afkSubLoadedOnce) return;
+
+    let cancelled = false;
+    setAfkSubLoading(true);
+    setAfkSubError(null);
+
+    api
+      .getAlphaFoldKinomeSubstrates(uniprot, {
+        limit: 30,
+        offset: 0,
+        confidenceThreshold: afkSubConf,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.error) {
+          setAfkSubError(res.error);
+        } else {
+          setAfkSubItems(res.results || []);
+          setAfkSubTotal(res.total || 0);
+          setAfkSubOffset((res.results || []).length);
+        }
+        setAfkSubLoadedOnce(true);
+      })
+      .finally(() => {
+        if (!cancelled) setAfkSubLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, uniprot, afkSummary?.is_kinase, afkSubConf, afkSubLoadedOnce]);
+
+  const handleLoadMoreAfkSubstrates = async () => {
+    setAfkSubLoading(true);
+    setAfkSubError(null);
+    try {
+      const res = await api.getAlphaFoldKinomeSubstrates(uniprot, {
+        limit: 30,
+        offset: afkSubOffset,
+        confidenceThreshold: afkSubConf,
+      });
+      if (res.error) {
+        setAfkSubError(res.error);
+      } else {
+        const next = res.results || [];
+        setAfkSubItems((prev) => [...prev, ...next]);
+        setAfkSubTotal(res.total || afkSubTotal);
+        setAfkSubOffset((prev) => prev + next.length);
+      }
+    } finally {
+      setAfkSubLoading(false);
+    }
+  };
+
+  // --- Derived Upstream Data ---
+  const afkResults = afkData?.results || [];
+
+  const afkByPosition = useMemo(() => {
+    const map = new Map();
+    for (const r of afkResults) {
+      map.set(Number(r.unp_residue_number), r);
+    }
+    return map;
+  }, [afkResults]);
+
+  const afkTierCounts = useMemo(() => {
+    const counts = { 'very high': 0, high: 0, medium: 0, low: 0, 'very low': 0 };
+    for (const r of afkResults) {
+      const k = String(r.confidence_classification || '').toLowerCase();
+      if (k in counts) counts[k] += 1;
+    }
+    return counts;
+  }, [afkResults]);
+
+  // Sorted AFK sites for quick-select pills (highest ETD@10 first)
+  const sortedAfkSites = useMemo(() => {
+    return [...afkResults].sort(
+      (a, b) =>
+        Number(b.site_prediction_confidence || 0) - Number(a.site_prediction_confidence || 0)
+    );
+  }, [afkResults]);
+
+  // Sync localAfkPos when selectedSite changes externally
+  useEffect(() => {
+    if (selectedSite && selectedSite.position) {
+      setLocalAfkPos(Number(selectedSite.position));
+    }
+  }, [selectedSite?.position]);
+
+  // Determine active AFK site record to display
+  const activeAfkSite = useMemo(() => {
+    if (selectedSite?.residue === 'Y' && localAfkPos === Number(selectedSite.position)) {
+      return null;
+    }
+    if (localAfkPos !== null && afkByPosition.has(Number(localAfkPos))) {
+      return afkByPosition.get(Number(localAfkPos));
+    }
+    if (selectedSite && afkByPosition.has(Number(selectedSite.position))) {
+      return afkByPosition.get(Number(selectedSite.position));
+    }
+    return sortedAfkSites[0] || null;
+  }, [localAfkPos, selectedSite, afkByPosition, sortedAfkSites]);
+
+  const isSelectedTyrosine =
+    selectedSite?.residue === 'Y' &&
+    (localAfkPos === null || Number(localAfkPos) === Number(selectedSite.position));
+
+  // Curated kinases matching the currently displayed AFK site (for green "Curated Match" badge)
+  const curatedMatchSet = useMemo(() => {
+    const set = new Set();
+    if (!activeAfkSite) return set;
+    const pos = Number(activeAfkSite.unp_residue_number);
+    for (const k of kinases || []) {
+      if (Number(k.position) === pos) {
+        if (k.enzyme_uniprot) set.add(String(k.enzyme_uniprot).toUpperCase());
+        if (k.enzyme_gene) set.add(String(k.enzyme_gene).toUpperCase());
+      }
+    }
+    return set;
+  }, [kinases, activeAfkSite]);
+
+  // Filtered curated upstream kinases table
+  const visibleCuratedKinases = useMemo(() => {
+    let list = kinases || [];
+    if (curatedLicenseFilter === 'permissive') {
+      list = list.filter((k) => String(k.license_tier || '').toLowerCase() === 'permissive');
+    }
+    if (curatedSelectedSiteOnly && selectedSite) {
+      list = list.filter(
+        (k) =>
+          k.site_id === selectedSite.site_id ||
+          Number(k.position) === Number(selectedSite.position)
+      );
+    }
+    return list;
+  }, [kinases, curatedLicenseFilter, curatedSelectedSiteOnly, selectedSite]);
+
+  const permissiveUpstreamCount = useMemo(
+    () => (kinases || []).filter((k) => String(k.license_tier || '').toLowerCase() === 'permissive').length,
+    [kinases]
+  );
+
+  // --- Derived Downstream Data ---
+  const knownSubstrateLookup = useMemo(() => {
+    const set = new Set();
+    for (const s of knownSubstrates || []) {
+      const u = String(s.substrate_uniprot || '').toUpperCase();
+      const pos = Number(s.position);
+      if (u && Number.isFinite(pos)) set.add(`${u}:${pos}`);
+    }
+    return set;
+  }, [knownSubstrates]);
+
+  const permissiveSubCount = useMemo(
+    () =>
+      (knownSubstrates || []).filter(
+        (s) => String(s.license_tier || '').toLowerCase() === 'permissive'
+      ).length,
+    [knownSubstrates]
+  );
+
+  const filteredSortedKnownSubstrates = useMemo(() => {
+    const q = subSearch.trim().toLowerCase();
+    let list = knownSubstrates || [];
+    if (subLicenseFilter === 'permissive') {
+      list = list.filter((s) => String(s.license_tier || '').toLowerCase() === 'permissive');
+    }
+    if (q) {
+      list = list.filter((s) => {
+        const siteLbl = `${s.residue || ''}${s.position || ''}`.toLowerCase();
+        return (
+          String(s.substrate_gene || '').toLowerCase().includes(q) ||
+          String(s.substrate_uniprot || '').toLowerCase().includes(q) ||
+          siteLbl.includes(q) ||
+          String(s.sources || '').toLowerCase().includes(q)
+        );
+      });
+    }
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (subSort.key === 'substrate_gene') {
+        const cmp = String(a.substrate_gene || a.substrate_uniprot || '').localeCompare(
+          String(b.substrate_gene || b.substrate_uniprot || '')
+        );
+        return subSort.dir === 'asc' ? cmp : -cmp;
+      }
+      const av = a[subSort.key] ?? -Infinity;
+      const bv = b[subSort.key] ?? -Infinity;
+      return subSort.dir === 'asc' ? Number(av) - Number(bv) : Number(bv) - Number(av);
+    });
+    return sorted;
+  }, [knownSubstrates, subSearch, subLicenseFilter, subSort]);
+
+  const toggleSubSort = (key) => {
+    setSubSort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' }
+        : { key, dir: key === 'substrate_gene' || key === 'position' ? 'asc' : 'desc' }
+    );
+  };
+
+  // Flatten AlphaFold Kinome predicted substrates (keep top 3 highest-scoring sites per substrate protein)
+  const flattenedAfkSubstrates = useMemo(() => {
+    const rows = [];
+    for (const item of afkSubItems) {
+      const subSites = [...(item.sites || [])]
+        .sort((a, b) => Number(b.kinase_score || 0) - Number(a.kinase_score || 0))
+        .slice(0, 3);
+      for (const st of subSites) {
+        const key = `${String(item.substrate_accession || '').toUpperCase()}:${Number(
+          st.residue_number
+        )}`;
+        rows.push({
+          substrate_accession: item.substrate_accession,
+          substrate_description: item.substrate_description,
+          residue_number: st.residue_number,
+          residue: st.residue,
+          kinase_score: st.kinase_score,
+          site_prediction_confidence: st.site_prediction_confidence,
+          confidence_classification: st.confidence_classification,
+          is_curated_match: knownSubstrateLookup.has(key),
+        });
+      }
+    }
+    rows.sort((a, b) => Number(b.kinase_score || 0) - Number(a.kinase_score || 0));
+    return rows;
+  }, [afkSubItems, knownSubstrateLookup]);
+
+  const handleSelectAfkPill = (pos) => {
+    setLocalAfkPos(Number(pos));
+    const match = (sites || []).find((s) => Number(s.position) === Number(pos));
+    if (match && onSelectSite) {
+      onSelectSite(match);
+    }
+  };
+
+  const activeTopKinase = useMemo(() => {
+    if (!activeAfkSite?.kinases?.length) return null;
+    return [...activeAfkSite.kinases].sort(
+      (a, b) => Number(b.score || 0) - Number(a.score || 0)
+    )[0];
+  }, [activeAfkSite]);
+
+  const activeTierMeta = activeAfkSite
+    ? getAfkTierMeta(activeAfkSite.confidence_classification)
+    : null;
+  const activeConfNorm = String(activeAfkSite?.confidence_classification || '').toLowerCase();
+  const topScoreNum = Number(activeTopKinase?.score || 0);
+  const showStandoutCallout =
+    activeAfkSite &&
+    (activeConfNorm === 'low' || activeConfNorm === 'very low') &&
+    topScoreNum >= 0.25;
+  const showAbstentionCaution =
+    activeAfkSite && activeConfNorm === 'very low' && topScoreNum < 0.25;
+
+  const geneLabel = protein?.gene_name || uniprot;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {/* Kinase / Substrate Mode Switcher (only shown when protein is a kinase) */}
+      {isKinase && (
+        <div className="panel" style={{ padding: '12px 18px' }}>
+          <div className="flex-between flex-wrap" style={{ gap: 12 }}>
+            <div className="flex-row flex-wrap" style={{ gap: 10 }}>
+              <span className="text-xs text-muted" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                Signaling Perspective
+              </span>
+              <div className="segmented-control" role="tablist" aria-label="Kinase signaling view">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'upstream'}
+                  className={`segmented-btn ${mode === 'upstream' ? 'active' : ''}`}
+                  onClick={() => setMode('upstream')}
+                >
+                  Upstream Kinases (as Substrate)
+                  <span className="segmented-count">{kinases.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'downstream'}
+                  className={`segmented-btn ${mode === 'downstream' ? 'active' : ''}`}
+                  onClick={() => setMode('downstream')}
+                >
+                  Downstream Substrates (as Kinase)
+                  <span className="segmented-count">{knownSubstrates.length}</span>
+                </button>
+              </div>
+            </div>
+            {afkSummary?.is_kinase && (
+              <div className="text-xs text-muted">
+                AlphaFold Kinome Enzyme:{' '}
+                <strong style={{ color: 'var(--ink-primary)' }}>{afkSummary.kinase_name}</strong>
+                {afkSummary.kinase_group && (
+                  <>
+                    {' · '}
+                    <span className="mono">
+                      {afkSummary.kinase_group}
+                      {afkSummary.kinase_family ? ` / ${afkSummary.kinase_family}` : ''}
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* UPSTREAM KINASES VIEW (SUBSTRATE MODE)                              */}
+      {/* =================================================================== */}
+      {mode === 'upstream' && (
+        <>
+          {/* Section A: AlphaFold Kinome 3D Predictions */}
+          <div className="panel">
+            <div className="panel-header">
+              <div>
+                <div className="panel-title">
+                  <Sparkles size={15} style={{ color: 'var(--accent-primary)' }} />
+                  AlphaFold Kinome — 3D Upstream Kinase Predictions
+                  {afkResults.length > 0 && (
+                    <span className="tag tag-teal">{afkResults.length} S/T sites</span>
+                  )}
+                </div>
+                <div className="panel-subtitle">
+                  Live structure-based catalytic compatibility across 372 active human Ser/Thr
+                  kinases (Google DeepMind &amp; EMBL-EBI, Dec 2026)
+                </div>
+              </div>
+              <a
+                href={`https://alphafold.ebi.ac.uk/entry/${encodeURIComponent(uniprot)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-sm"
+              >
+                Open in AlphaFold DB <ExternalLink size={12} />
+              </a>
+            </div>
+
+            {afkLoading ? (
+              <div className="state-box">
+                <span className="spinner" />
+                <div className="mt-2">
+                  Querying AlphaFold Kinome API for {geneLabel} ({uniprot})…
+                </div>
+              </div>
+            ) : afkData?.error ? (
+              <div className="panel-body">
+                <div className="error-banner">{afkData.error}</div>
+              </div>
+            ) : afkResults.length === 0 ? (
+              <div className="state-box">
+                No AlphaFold Kinome Ser/Thr predictions are available for {geneLabel} ({uniprot}).
+                Curated experimental kinase–substrate annotations (covering S/T/Y) are shown below.
+              </div>
+            ) : (
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {/* 1. Protein-wide 5-Tier Summary Strip */}
+                <div className="afk-tier-strip">
+                  {AFK_TRUST_TIERS.map((tier) => (
+                    <div
+                      key={tier.key}
+                      className="afk-tier-cell"
+                      title={tier.desc}
+                    >
+                      <div className="flex-between" style={{ gap: 6 }}>
+                        <span
+                          className="afk-tier-dot"
+                          style={{ background: tier.color }}
+                        />
+                        <span className="mono" style={{ fontWeight: 700, fontSize: '1.05rem', color: 'var(--ink-primary)' }}>
+                          {afkTierCounts[tier.key]}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.75rem', fontWeight: 600, color: tier.color, marginTop: 2 }}>
+                        {tier.label}
+                      </div>
+                      <div className="mono" style={{ fontSize: '0.68rem', color: 'var(--ink-subtle)' }}>
+                        ETD@10 {tier.range}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* 2. Quick Site Selector Pills (synced with selectedSite) */}
+                <div>
+                  <div className="text-xs text-muted" style={{ marginBottom: 6, fontWeight: 600 }}>
+                    Select S/T site with AlphaFold Kinome predictions (ordered by ETD@10 confidence):
+                  </div>
+                  <div className="afk-site-pills">
+                    {sortedAfkSites.slice(0, 36).map((r) => {
+                      const pos = Number(r.unp_residue_number);
+                      const isSel =
+                        !isSelectedTyrosine &&
+                        activeAfkSite &&
+                        Number(activeAfkSite.unp_residue_number) === pos;
+                      const tMeta = getAfkTierMeta(r.confidence_classification);
+                      return (
+                        <button
+                          key={pos}
+                          type="button"
+                          className={`afk-site-pill ${isSel ? 'active' : ''}`}
+                          onClick={() => handleSelectAfkPill(pos)}
+                          title={`${r.unp_residue_name}${pos} — ETD@10 ${Number(
+                            r.site_prediction_confidence || 0
+                          ).toFixed(2)} (${tMeta.label})`}
+                        >
+                          <span
+                            className="afk-tier-dot"
+                            style={{ background: tMeta.color, width: 7, height: 7 }}
+                          />
+                          <span className="mono">
+                            {r.unp_residue_name}
+                            {pos}
+                          </span>
+                          <span className="mono text-xs" style={{ opacity: 0.72 }}>
+                            {Number(r.site_prediction_confidence || 0).toFixed(1)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {sortedAfkSites.length > 36 && (
+                      <span className="text-xs text-subtle" style={{ alignSelf: 'center', marginLeft: 4 }}>
+                        +{sortedAfkSites.length - 36} more sites (click any site on the Lollipop Track)
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* 3. Tyrosine notice OR Selected S/T Site ETD@10 Banner + Top 15 Chart */}
+                {isSelectedTyrosine ? (
+                  <div className="afk-callout afk-callout--info">
+                    <Info size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <div>
+                      <strong>
+                        Selected site {selectedSite.residue}
+                        {selectedSite.position} is a Phosphotyrosine (pY).
+                      </strong>{' '}
+                      AlphaFold Kinome currently covers <strong>Serine/Threonine (S/T)</strong>{' '}
+                      phosphosites across 372 active human S/T kinases. Curated experimental
+                      kinases &amp; phosphatases below cover all S/T/Y residues — or select any S/T
+                      site pill above to inspect its 3D AlphaFold Kinome predictions.
+                    </div>
+                  </div>
+                ) : activeAfkSite ? (
+                  <>
+                    {/* ETD@10 Trust Tier Banner */}
+                    <div
+                      className="afk-etd-banner"
+                      style={{
+                        background: activeTierMeta.bg,
+                        borderColor: activeTierMeta.border,
+                      }}
+                    >
+                      <div className="flex-between flex-wrap" style={{ gap: 12 }}>
+                        <div className="flex-row flex-wrap" style={{ gap: 10 }}>
+                          <span
+                            className="mono"
+                            style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--ink-primary)' }}
+                          >
+                            {geneLabel} {activeAfkSite.unp_residue_name}
+                            {activeAfkSite.unp_residue_number}
+                          </span>
+                          <span
+                            className="tag"
+                            style={{
+                              background: '#FFFFFF',
+                              borderColor: activeTierMeta.border,
+                              color: activeTierMeta.color,
+                              fontWeight: 700,
+                            }}
+                          >
+                            {activeTierMeta.label} Confidence
+                          </span>
+                          <span className="mono text-sm" style={{ color: 'var(--ink-secondary)' }}>
+                            ETD@10 ={' '}
+                            <strong>
+                              {Number(activeAfkSite.site_prediction_confidence || 0).toFixed(2)}
+                            </strong>
+                          </span>
+                        </div>
+                        {curatedMatchSet.size > 0 && (
+                          <span className="tag tag-teal">
+                            <CheckCircle2 size={12} />
+                            Curated experimental kinase data available for this site
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-muted" style={{ marginTop: 6 }}>
+                        {activeTierMeta.desc}
+                      </div>
+                    </div>
+
+                    {/* Standout Single-Kinase Callout */}
+                    {showStandoutCallout && activeTopKinase && (
+                      <div className="afk-callout afk-callout--standout">
+                        <Info size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <div>
+                          <strong>Standout single-kinase signal:</strong> Although site-level
+                          ensemble ETD@10 is <em>{activeTierMeta.label}</em>,{' '}
+                          <strong>{activeTopKinase.kinase_name}</strong> reaches{' '}
+                          <span className="mono">
+                            P(k,s) = {Number(activeTopKinase.score).toFixed(2)}
+                          </span>{' '}
+                          (≥ 0.25). Singleton or narrow-specificity kinases (e.g., PINK1) and{' '}
+                          <em>cis</em>-autophosphorylation sites often show a single high-scoring
+                          kinase without paralog mass in ranks #2–#10.
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Abstention Caution */}
+                    {showAbstentionCaution && (
+                      <div className="afk-callout afk-callout--caution">
+                        <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <div>
+                          <strong>Abstention caution:</strong> Both site-level ETD@10 (&lt; 1.25)
+                          and top kinase probability (
+                          <span className="mono">P(k,s) = {topScoreNum.toFixed(2)}</span> &lt; 0.25)
+                          are very low. Low-confidence AlphaFold Kinome sites correlate with noisy
+                          mass-spectrometry site localization; treat candidate rankings below as
+                          exploratory only.
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Interactive SVG Horizontal Bar Chart of Top 15 Predicted Kinases */}
+                    <AfkTopKinasesChart
+                      kinases={activeAfkSite.kinases || []}
+                      curatedMatchSet={curatedMatchSet}
+                      onNavigateProtein={(acc) => navigate(`/protein/${encodeURIComponent(acc)}`)}
+                    />
+                  </>
+                ) : null}
+
+                {/* Concise Interpretation & CC BY-NC 4.0 License Note */}
+                <div className="afk-license-note">
+                  <strong>Interpretation &amp; Attribution:</strong> AlphaFold Kinome predicts{' '}
+                  <em>in vitro</em> 3D catalytic compatibility for monomeric, unprimed substrates
+                  and does not model cellular co-expression, subcellular localization, cell-cycle
+                  timing, scaffolds/cyclins, or phospho-priming. Combine predictions with curated
+                  experimental data and cellular context. Predictions from{' '}
+                  <strong>AlphaFold Kinome</strong> (Basu et al. 2026, Google DeepMind &amp;
+                  EMBL-EBI) are provided under{' '}
+                  <a
+                    href="https://creativecommons.org/licenses/by-nc/4.0/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    CC BY-NC 4.0 (Non-Commercial) <ExternalLink size={10} />
+                  </a>
+                  .
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Section B: Curated Known Kinases & Phosphatases */}
+          <div className="panel">
+            <div className="panel-header">
+              <div>
+                <div className="panel-title">
+                  Curated Known Upstream Kinases &amp; Phosphatases ({visibleCuratedKinases.length})
+                </div>
+                <div className="panel-subtitle">
+                  License-audited experimental literature edges from OmniPath Clean Tier 2, Live
+                  SIGNOR (CC-BY 4.0), and UniProtKB <span className="mono">ft_mod_res</span>{' '}
+                  (CC-BY 4.0) — PhosphoSitePlus &amp; NLP text-mining excluded
+                </div>
+              </div>
+
+              <div className="flex-row flex-wrap" style={{ gap: 10 }}>
+                <div className="segmented-control" role="group" aria-label="License tier filter">
+                  <button
+                    type="button"
+                    className={`segmented-btn ${curatedLicenseFilter === 'all' ? 'active' : ''}`}
+                    onClick={() => setCuratedLicenseFilter('all')}
+                  >
+                    All Clean Curated ({kinases.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${
+                      curatedLicenseFilter === 'permissive' ? 'active' : ''
+                    }`}
+                    onClick={() => setCuratedLicenseFilter('permissive')}
+                  >
+                    Permissive Only ({permissiveUpstreamCount})
+                  </button>
+                </div>
+
+                {selectedSite && (
+                  <label className="filter-checkbox" style={{ marginBottom: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={curatedSelectedSiteOnly}
+                      onChange={(e) => setCuratedSelectedSiteOnly(e.target.checked)}
+                    />
+                    Site{' '}
+                    <span className="mono">
+                      {selectedSite.residue}
+                      {selectedSite.position}
+                    </span>{' '}
+                    only
+                  </label>
+                )}
+              </div>
+            </div>
+
+            {visibleCuratedKinases.length === 0 ? (
+              <div className="state-box">
+                No curated upstream kinases or phosphatases match the current filter
+                {curatedSelectedSiteOnly && selectedSite
+                  ? ` for ${selectedSite.residue}${selectedSite.position}`
+                  : ''}
+                .
+              </div>
+            ) : (
+              <div className="data-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Site</th>
+                      <th>Enzyme</th>
+                      <th>Modification</th>
+                      <th>SIGNOR Effect</th>
+                      <th>Leaf Sources</th>
+                      <th>License Tier</th>
+                      <th>References</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleCuratedKinases.map((k, idx) => {
+                      const pmids = parsePmids(k.references_pmids);
+                      const srcList = parseSources(k.sources);
+                      const isDephos = String(k.modification || '')
+                        .toLowerCase()
+                        .includes('dephos');
+                      return (
+                        <tr key={k.id || `${k.enzyme_uniprot}-${k.position}-${idx}`}>
+                          <td className="mono" style={{ fontWeight: 600 }}>
+                            {k.residue}
+                            {k.position}
+                          </td>
+                          <td>
+                            {k.enzyme_uniprot ? (
+                              <Link
+                                to={`/protein/${encodeURIComponent(k.enzyme_uniprot)}`}
+                                style={{ fontWeight: 600 }}
+                              >
+                                {k.enzyme_gene || k.enzyme_uniprot}
+                              </Link>
+                            ) : (
+                              <strong>{k.enzyme_gene}</strong>
+                            )}
+                            {k.enzyme_uniprot && (
+                              <span className="mono text-xs text-subtle" style={{ marginLeft: 6 }}>
+                                {k.enzyme_uniprot}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <span className={`tag ${isDephos ? 'tag-amber' : 'tag-teal'}`}>
+                              {k.modification || 'phosphorylation'}
+                            </span>
+                          </td>
+                          <td>{effectTag(k.effect) || <span className="text-subtle">—</span>}</td>
+                          <td>
+                            {srcList.length > 0 ? (
+                              <div className="flex-row flex-wrap" style={{ gap: 4 }}>
+                                {srcList.map((src) => (
+                                  <span key={src} className="tag tag-muted">
+                                    {src}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td>{licenseTag(k.license_tier)}</td>
+                          <td>
+                            {pmids.length > 0 ? (
+                              <div className="flex-row flex-wrap" style={{ gap: 6 }}>
+                                {pmids.map((pm) => (
+                                  <a
+                                    key={pm}
+                                    href={`https://pubmed.ncbi.nlm.nih.gov/${pm}/`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="mono text-xs"
+                                  >
+                                    {pm} <ExternalLink size={10} />
+                                  </a>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-subtle">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* =================================================================== */}
+      {/* DOWNSTREAM SUBSTRATES VIEW (KINASE MODE)                            */}
+      {/* =================================================================== */}
+      {mode === 'downstream' && (
+        <>
+          {/* Sub-panel A: Known Curated Substrates */}
+          <div className="panel">
+            <div className="panel-header">
+              <div>
+                <div className="panel-title">
+                  Known Curated Substrates of {geneLabel} ({filteredSortedKnownSubstrates.length})
+                </div>
+                <div className="panel-subtitle">
+                  Reverse kinase → substrate lookup from OmniPath Clean Tier 2, Live SIGNOR, and
+                  UniProtKB, ranked by Ochoa et al. (2020) Functional Score
+                </div>
+              </div>
+
+              <div className="flex-row flex-wrap" style={{ gap: 10 }}>
+                <input
+                  type="text"
+                  className="input"
+                  style={{ width: 210, padding: '5px 10px', fontSize: '0.8rem' }}
+                  placeholder="Filter substrate, UniProt, site..."
+                  value={subSearch}
+                  onChange={(e) => setSubSearch(e.target.value)}
+                />
+                <div className="segmented-control" role="group" aria-label="Substrate license filter">
+                  <button
+                    type="button"
+                    className={`segmented-btn ${subLicenseFilter === 'all' ? 'active' : ''}`}
+                    onClick={() => setSubLicenseFilter('all')}
+                  >
+                    All Clean ({knownSubstrates.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${subLicenseFilter === 'permissive' ? 'active' : ''}`}
+                    onClick={() => setSubLicenseFilter('permissive')}
+                  >
+                    Permissive ({permissiveSubCount})
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {filteredSortedKnownSubstrates.length === 0 ? (
+              <div className="state-box">
+                No curated substrates match the current filter for {geneLabel}.
+              </div>
+            ) : (
+              <>
+                <div className="data-table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th className="sortable" onClick={() => toggleSubSort('substrate_gene')}>
+                          Substrate <ArrowUpDown size={11} />
+                        </th>
+                        <th className="sortable" onClick={() => toggleSubSort('position')}>
+                          Site <ArrowUpDown size={11} />
+                        </th>
+                        <th className="sortable" onClick={() => toggleSubSort('functional_score')}>
+                          Functional Score <ArrowUpDown size={11} />
+                        </th>
+                        <th>Modification / Effect</th>
+                        <th>Sources</th>
+                        <th>License Tier</th>
+                        <th>References</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredSortedKnownSubstrates.slice(0, subVisibleCount).map((s, idx) => {
+                        const pmids = parsePmids(s.references_pmids);
+                        const srcList = parseSources(s.sources);
+                        const isDephos = String(s.modification || '')
+                          .toLowerCase()
+                          .includes('dephos');
+                        return (
+                          <tr
+                            key={
+                              s.site_id ||
+                              `${s.substrate_uniprot}-${s.position}-${s.modification}-${idx}`
+                            }
+                          >
+                            <td>
+                              <Link
+                                to={`/protein/${encodeURIComponent(s.substrate_uniprot)}?site=${encodeURIComponent(
+                                  s.position
+                                )}`}
+                                style={{ fontWeight: 600 }}
+                              >
+                                {s.substrate_gene || s.substrate_uniprot}
+                              </Link>
+                              <span className="mono text-xs text-subtle" style={{ marginLeft: 6 }}>
+                                {s.substrate_uniprot}
+                              </span>
+                            </td>
+                            <td className="mono" style={{ fontWeight: 600 }}>
+                              {s.residue}
+                              {s.position}
+                            </td>
+                            <td>
+                              <ScoreBar score={s.functional_score} />
+                            </td>
+                            <td>
+                              <div className="flex-row flex-wrap" style={{ gap: 4 }}>
+                                <span className={`tag ${isDephos ? 'tag-amber' : 'tag-teal'}`}>
+                                  {s.modification || 'phosphorylation'}
+                                </span>
+                                {effectTag(s.effect)}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="flex-row flex-wrap" style={{ gap: 4 }}>
+                                {srcList.map((src) => (
+                                  <span key={src} className="tag tag-muted">
+                                    {src}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                            <td>{licenseTag(s.license_tier)}</td>
+                            <td>
+                              {pmids.length > 0 ? (
+                                <div className="flex-row flex-wrap" style={{ gap: 6 }}>
+                                  {pmids.map((pm) => (
+                                    <a
+                                      key={pm}
+                                      href={`https://pubmed.ncbi.nlm.nih.gov/${pm}/`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="mono text-xs"
+                                    >
+                                      {pm} <ExternalLink size={10} />
+                                    </a>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-subtle">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {filteredSortedKnownSubstrates.length > subVisibleCount && (
+                  <div className="pagination-bar">
+                    <span>
+                      Showing {subVisibleCount} of {filteredSortedKnownSubstrates.length} curated
+                      substrates
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setSubVisibleCount((c) => c + 50)}
+                    >
+                      <ChevronDown size={13} /> Show 50 more
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Sub-panel B: AlphaFold Kinome Predicted Substrates */}
+          <div className="panel">
+            <div className="panel-header">
+              <div>
+                <div className="panel-title">
+                  <Sparkles size={15} style={{ color: 'var(--accent-primary)' }} />
+                  AlphaFold Kinome — Predicted Substrates of {geneLabel}
+                  {afkSubTotal > 0 && (
+                    <span className="tag tag-teal">
+                      {formatNumber(afkSubTotal)} substrate proteins
+                    </span>
+                  )}
+                </div>
+                <div className="panel-subtitle">
+                  Live reverse lookup from AlphaFold Kinome API (CC BY-NC 4.0), cross-referenced
+                  against curated substrates above
+                </div>
+              </div>
+
+              {afkSummary?.is_kinase && (
+                <div className="flex-row" style={{ gap: 8 }}>
+                  <label className="text-xs text-muted" htmlFor="afk-sub-conf-select">
+                    Trust Tier:
+                  </label>
+                  <select
+                    id="afk-sub-conf-select"
+                    className="select"
+                    style={{ padding: '4px 9px', fontSize: '0.78rem' }}
+                    value={afkSubConf}
+                    onChange={(e) => setAfkSubConf(e.target.value)}
+                  >
+                    <option value="">All confidence tiers</option>
+                    <option value="very high">Very High (ETD@10 ≥ 2.75)</option>
+                    <option value="high">High (≥ 2.25)</option>
+                    <option value="medium">Medium (≥ 1.75)</option>
+                    <option value="low">Low (≥ 1.25)</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {!afkSummary?.is_kinase ? (
+              <div className="state-box">
+                {geneLabel} ({uniprot}) is not in the 372 active human Ser/Thr kinase panel of
+                AlphaFold Kinome (e.g., tyrosine kinase, phosphatase, or atypical enzyme). Curated
+                substrates are listed above.
+              </div>
+            ) : afkSubLoading && afkSubItems.length === 0 ? (
+              <div className="state-box">
+                <span className="spinner" />
+                <div className="mt-2">
+                  Loading AlphaFold Kinome predicted substrates for {geneLabel}…
+                </div>
+              </div>
+            ) : afkSubError ? (
+              <div className="panel-body">
+                <div className="error-banner">{afkSubError}</div>
+              </div>
+            ) : flattenedAfkSubstrates.length === 0 ? (
+              <div className="state-box">
+                No predicted substrates returned for the selected confidence threshold.
+              </div>
+            ) : (
+              <>
+                <div className="data-table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Rank</th>
+                        <th>Substrate</th>
+                        <th>Residue</th>
+                        <th>P(k, s)</th>
+                        <th>ETD@10 Trust Tier</th>
+                        <th>Curated Match</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {flattenedAfkSubstrates.map((row, idx) => {
+                        const tMeta = getAfkTierMeta(row.confidence_classification);
+                        const pScore = Number(row.kinase_score || 0);
+                        return (
+                          <tr
+                            key={`${row.substrate_accession}-${row.residue_number}-${idx}`}
+                          >
+                            <td className="mono text-subtle" style={{ fontWeight: 600 }}>
+                              #{idx + 1}
+                            </td>
+                            <td>
+                              <Link
+                                to={`/protein/${encodeURIComponent(
+                                  row.substrate_accession
+                                )}?site=${encodeURIComponent(row.residue_number)}`}
+                                className="mono"
+                                style={{ fontWeight: 600 }}
+                              >
+                                {row.substrate_accession}
+                              </Link>
+                              {row.substrate_description && (
+                                <div
+                                  className="text-xs text-muted"
+                                  style={{
+                                    maxWidth: 320,
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                  }}
+                                  title={row.substrate_description}
+                                >
+                                  {row.substrate_description}
+                                </div>
+                              )}
+                            </td>
+                            <td className="mono" style={{ fontWeight: 600 }}>
+                              {row.residue}
+                              {row.residue_number}
+                            </td>
+                            <td>
+                              <div className="score-cell">
+                                <div className="score-bar-track">
+                                  <div
+                                    className="score-bar-fill"
+                                    style={{
+                                      width: `${Math.min(100, Math.round(pScore * 100))}%`,
+                                      background: kinaseGroupColor(afkSummary?.kinase_group),
+                                    }}
+                                  />
+                                </div>
+                                <span className="score-num">{formatScore(pScore, 2)}</span>
+                              </div>
+                            </td>
+                            <td>
+                              <div className="flex-row" style={{ gap: 6 }}>
+                                <span
+                                  className="tag"
+                                  style={{
+                                    background: tMeta.bg,
+                                    borderColor: tMeta.border,
+                                    color: tMeta.color,
+                                  }}
+                                >
+                                  {tMeta.label}
+                                </span>
+                                <span className="mono text-xs text-muted">
+                                  {formatScore(row.site_prediction_confidence, 2)}
+                                </span>
+                              </div>
+                            </td>
+                            <td>
+                              {row.is_curated_match ? (
+                                <span className="tag tag-teal">
+                                  <CheckCircle2 size={11} /> Curated Match
+                                </span>
+                              ) : (
+                                <span className="text-subtle">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="pagination-bar">
+                  <span>
+                    Loaded {afkSubItems.length} of {formatNumber(afkSubTotal)} predicted substrate
+                    proteins ({flattenedAfkSubstrates.length} top sites displayed)
+                  </span>
+                  {afkSubOffset < afkSubTotal && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={handleLoadMoreAfkSubstrates}
+                      disabled={afkSubLoading}
+                    >
+                      {afkSubLoading ? 'Loading…' : 'Load More Substrates'}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

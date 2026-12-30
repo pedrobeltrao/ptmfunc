@@ -82,6 +82,70 @@ export default function AboutPage() {
 
         <section className="panel panel-body mb-3">
           <h2 className="serif-heading" style={{ fontSize: '1.25rem', marginBottom: 10 }}>
+            AlphaFold Kinome &amp; License-Audited Kinase–Substrate Resource
+          </h2>
+          <p>
+            <strong>AlphaFold Kinome</strong> (Basu et al., 2026,{' '}
+            <a
+              href="https://doi.org/10.64898/2026.12.10.772706v1"
+              target="_blank"
+              rel="noreferrer"
+            >
+              bioRxiv 10.64898/2026.12.10.772706v1
+            </a>
+            ; Google DeepMind &amp; EMBL-EBI) provides 154.7 million structure-based
+            kinase–substrate predictions across 6 eukaryotic species, including{' '}
+            <strong>372 active human Ser/Thr kinases</strong>. PTMfunc queries the official
+            CORS-enabled AlphaFold DB API directly for both upstream kinase prioritization and
+            reverse kinase-to-substrate discovery. Each site reports calibrated catalytic
+            compatibility probabilities (<span className="mono">P(k, s)</span>) alongside the
+            ensemble site trust score (<span className="mono">ETD@10</span>, Expected True
+            Discoveries in top 10), stratified into five human Trust Tiers:{' '}
+            <strong>Very High</strong> (<span className="mono">≥ 2.75</span>),{' '}
+            <strong>High</strong> (<span className="mono">2.25–2.75</span>),{' '}
+            <strong>Medium</strong> (<span className="mono">1.75–2.25</span>),{' '}
+            <strong>Low</strong> (<span className="mono">1.25–1.75</span>), and{' '}
+            <strong>Very Low</strong> (<span className="mono">&lt; 1.25</span>).
+          </p>
+          <p>
+            <strong>Scientific Interpretation Caveats:</strong> AlphaFold Kinome evaluates{' '}
+            <em>in vitro</em> 3D catalytic compatibility for monomeric, unprimed substrates and does
+            not model cellular co-expression, subcellular localization, cell-cycle timing,
+            scaffolds/cyclins, or phospho-priming. Following the official AlphaFold Kinome Science
+            Skill guidelines, PTMfunc highlights <em>standout single-kinase</em> signals (
+            <span className="mono">P(k, s) ≥ 0.25</span> even when{' '}
+            <span className="mono">ETD@10</span> is Low/Very Low, typical of narrow-specificity
+            singleton kinases such as PINK1), flags <em>abstention</em> on Very Low sites with weak
+            top <span className="mono">P(k, s)</span>, and displays kinase group/family clusters
+            alongside curated experimental matches. AlphaFold Kinome predictions are distributed
+            under{' '}
+            <a
+              href="https://creativecommons.org/licenses/by-nc/4.0/"
+              target="_blank"
+              rel="noreferrer"
+            >
+              CC BY-NC 4.0 (Non-Commercial)
+            </a>
+            .
+          </p>
+          <p style={{ marginBottom: 0 }}>
+            <strong>License-Audited Curated Kinase–Substrate Resource:</strong> Known experimental
+            upstream kinases, phosphatases, and reverse kinase → substrate maps in PTMfunc combine{' '}
+            <strong>OmniPath Clean Tier 2</strong> leaf sources (SIGNOR, Reactome, NCI-PID,
+            BEL-Large-Corpus, DEPOD, PhosphoNetworks, HPRD, phosphoELM, Li2012),{' '}
+            <strong>Live SIGNOR</strong> (CC BY 4.0, including regulatory up/down-regulation
+            effects), and <strong>UniProtKB</strong> <span className="mono">ft_mod_res</span>{' '}
+            curation (CC BY 4.0). Restrictive or noisy secondary aggregators—including{' '}
+            <strong>PhosphoSitePlus</strong>, <strong>KEA</strong>, <strong>dbPTM</strong>, and
+            automated NLP text-mining (Sparser, REACH, RLIMS-P)—are{' '}
+            <strong>explicitly excluded</strong>. Every curated edge is tagged by license tier so
+            users can filter between <em>All Clean Curated (Academic)</em> and{' '}
+            <em>Permissive Only (CC-BY / CC0)</em>.
+          </p>
+        </section>
+
+        <section className="panel panel-body mb-3">
+          <h2 className="serif-heading" style={{ fontSize: '1.25rem', marginBottom: 10 }}>
             Foundational Literature &amp; External Resources
           </h2>
           <p>
@@ -94,11 +158,12 @@ export default function AboutPage() {
           </p>
           <p style={{ marginBottom: 0 }}>
             Local annotations are complemented with live cached integrations to{' '}
-            <strong>AlphaFold DB v6</strong> (3D atomic coordinates &amp; pLDDT confidence),{' '}
+            <strong>AlphaFold DB v6</strong> (3D atomic coordinates &amp; pLDDT confidence, CC BY
+            4.0), <strong>AlphaFold Kinome</strong> (3D kinase–substrate predictions, CC BY-NC 4.0),{' '}
             <strong>qPTM 3.0</strong> (quantitative condition-specific regulation across drugs,
             stimuli, and diseases), <strong>EBI Proteins Variation API</strong> (ClinVar, TCGA,
             COSMIC, gnomAD variants near phosphosites), <strong>UniProtKB / humsavar</strong>,{' '}
-            <strong>OmniPath</strong> (upstream kinases &amp; phosphatases), and{' '}
+            <strong>Live SIGNOR &amp; OmniPath Clean</strong>, and{' '}
             <strong>PTMsigDB v1.9.1</strong> (curated directional PTM signatures).
           </p>
         </section>
