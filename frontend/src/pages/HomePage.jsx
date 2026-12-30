@@ -2,7 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import SearchBox from '../components/SearchBox';
-import { api, formatNumber, formatScore, scoreColor, SHOWCASE_BIOLOGY } from '../api';
+import {
+  api,
+  CELLULAR_PROCESSES,
+  formatNumber,
+  formatScore,
+  scoreColor,
+  SHOWCASE_BIOLOGY,
+} from '../api';
 
 const DEFAULT_SPECIES = [
   { species_id: 9606, scientific_name: 'Homo sapiens', common_name: 'Human', is_active: 1 },
@@ -58,6 +65,14 @@ export default function HomePage() {
     : FALLBACK_SHOWCASE;
 
   const summary = stats?.totals || stats?.summary || stats || {};
+  const processCountsBySlug = {};
+  if (Array.isArray(stats?.cellular_processes)) {
+    for (const cp of stats.cellular_processes) {
+      if (cp?.process_slug) {
+        processCountsBySlug[cp.process_slug] = cp.high_confidence_count ?? cp.total_scored ?? null;
+      }
+    }
+  }
 
   return (
     <div>
@@ -88,8 +103,8 @@ export default function HomePage() {
                   { label: 'TP53 S15', to: '/protein/P04637?site=15' },
                   { label: 'SMARCC2', to: '/protein/Q8TAQ2' },
                   { label: 'KHSRP', to: '/protein/Q92945' },
-                  { label: 'CDK2 (Kinase)', to: '/protein/P24941' },
-                  { label: 'ATM (Kinase)', to: '/protein/Q13315' },
+                  { label: 'CDK2 (Kinase)', to: '/protein/P24941?tab=kinases&mode=downstream' },
+                  { label: 'ATM (Kinase)', to: '/protein/Q13315?tab=kinases&mode=downstream' },
                 ].map((ex) => (
                   <button
                     key={ex.label}
@@ -139,25 +154,31 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Key Resource Metrics Bar */}
+          {/* Key Resource Metrics Bar (Clickable Deep-Links into Global Site Explorer) */}
           <div className="metrics-bar">
-            <div className="metric-cell">
+            <Link to="/explore" className="metric-cell metric-cell-link">
               <div className="metric-value">
                 {summary.total_sites !== undefined ? formatNumber(summary.total_sites) : '—'}
               </div>
               <div className="metric-label">Human Phosphosites</div>
-              <div className="metric-sub">Ochoa 2020 · van Gerwen · Ogata</div>
-            </div>
-            <div className="metric-cell">
-              <div className="metric-value">
+              <div className="metric-sub">
                 {summary.total_proteins !== undefined
+                  ? `${formatNumber(summary.total_proteins)} proteins · Ochoa · van Gerwen · Ogata`
+                  : 'Ochoa 2020 · van Gerwen · Ogata'}
+              </div>
+            </Link>
+            <Link to="/explore?min_score=0.5" className="metric-cell metric-cell-link">
+              <div className="metric-value">
+                {summary.high_score_sites !== undefined
+                  ? formatNumber(summary.high_score_sites)
+                  : summary.total_proteins !== undefined
                   ? formatNumber(summary.total_proteins)
                   : '—'}
               </div>
-              <div className="metric-label">Annotated Proteins</div>
-              <div className="metric-sub">UniProtKB / Swiss-Prot</div>
-            </div>
-            <div className="metric-cell">
+              <div className="metric-label">High-Scoring Sites (≥ 0.5)</div>
+              <div className="metric-sub">Prioritized functional candidates</div>
+            </Link>
+            <Link to="/explore?hc_only=1" className="metric-cell metric-cell-link">
               <div className="metric-value">
                 {summary.cell_func_predictions !== undefined
                   ? formatNumber(summary.cell_func_predictions)
@@ -171,8 +192,8 @@ export default function HomePage() {
                   ? `${formatNumber(summary.hc_cell_func_sites)} HC sites (van Gerwen 2026)`
                   : 'van Gerwen et al. (2026)'}
               </div>
-            </div>
-            <div className="metric-cell">
+            </Link>
+            <Link to="/explore?has_ppi=1" className="metric-cell metric-cell-link">
               <div className="metric-value">
                 {summary.ppi_regulations !== undefined
                   ? formatNumber(summary.ppi_regulations)
@@ -180,8 +201,8 @@ export default function HomePage() {
               </div>
               <div className="metric-label">PPI Regulations</div>
               <div className="metric-sub">Ogata et al. (2026)</div>
-            </div>
-            <div className="metric-cell">
+            </Link>
+            <Link to="/explore?has_kinase=1" className="metric-cell metric-cell-link">
               <div className="metric-value">
                 {summary.kinase_substrate_links !== undefined
                   ? formatNumber(summary.kinase_substrate_links)
@@ -189,13 +210,53 @@ export default function HomePage() {
               </div>
               <div className="metric-label">Curated Kinase–Substrate Links</div>
               <div className="metric-sub">SIGNOR · UniProtKB · OmniPath Clean</div>
-            </div>
-            <div className="metric-cell">
+            </Link>
+            <Link
+              to="/explore?has_kinase=1&min_score=0.5"
+              className="metric-cell metric-cell-link"
+            >
               <div className="metric-value">372 Kinases</div>
               <div className="metric-label">AlphaFold Kinome &amp; AFDB v6</div>
               <div className="metric-sub">Live 3D S/T predictions (CC BY-NC 4.0)</div>
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Explore by Biological Process Quick-Entry Strip */}
+      <section className="container section-block" style={{ marginTop: 28 }}>
+        <div className="section-header" style={{ marginBottom: 12 }}>
+          <div>
+            <h2 className="section-title" style={{ fontSize: '1.15rem' }}>
+              Explore by Biological Process
+            </h2>
+            <div className="section-desc">
+              Jump directly to high-confidence (FPR &lt; 5%) phosphosites predicted to regulate
+              specific cellular processes (van Gerwen et al. 2026).
             </div>
           </div>
+        </div>
+        <div className="process-strip">
+          {CELLULAR_PROCESSES.map((proc) => {
+            const hcCount = processCountsBySlug[proc.slug];
+            return (
+              <Link
+                key={proc.slug}
+                to={`/explore?process=${encodeURIComponent(proc.slug)}&hc_only=1`}
+                className="process-pill"
+              >
+                <span
+                  className="process-pill-dot"
+                  style={{ backgroundColor: proc.color }}
+                  aria-hidden="true"
+                />
+                <span>{proc.label}</span>
+                {hcCount !== null && hcCount !== undefined && (
+                  <span className="process-pill-count">{formatNumber(hcCount)} HC</span>
+                )}
+              </Link>
+            );
+          })}
         </div>
       </section>
 

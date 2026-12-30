@@ -1,137 +1,197 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
-import { ExternalLink, ChevronDown, ChevronUp, ArrowUpDown } from 'lucide-react';
-import { api, formatNumber, formatScore, scoreColor, PROCESS_MAP } from '../api';
-import { ScoreBar, PillarMiniBars } from '../components/ScoreBadge';
+import { ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
+import { formatNumber, formatScore, scoreColor } from '../api';
+import { useProteinData, parseRowInterfaceResidues } from '../hooks/useProteinData';
 import LollipopTrack from '../components/LollipopTrack';
 import AlphaFoldViewer from '../components/AlphaFoldViewer';
-import SiteInspector from '../components/SiteInspector';
+import SiteDossier from '../components/SiteDossier';
+import SiteMatrixTable from '../components/SiteMatrixTable';
 import CellularFunctionTab from '../components/CellularFunctionTab';
 import PpiTab from '../components/PpiTab';
 import RegulationTab from '../components/RegulationTab';
 import KinaseSignalingTab from '../components/KinaseSignalingTab';
 import VariantsTab from '../components/VariantsTab';
 
+const VALID_TABS = new Set(['sites', 'cellfunc', 'ppi', 'regulation', 'kinases', 'variants']);
+
 export default function ProteinPage() {
   const { uniprot } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [afkSummary, setAfkSummary] = useState(null);
+  const {
+    loading,
+    error,
+    protein,
+    enrichedSites,
+    enrichedBySiteId,
+    enrichedByPosition,
+    cellularFunctions,
+    ppiRegulations,
+    partnerInPpi,
+    variants,
+    kinases,
+    knownSubstrates,
+    signatures,
+    isKinase,
+    afkSummary,
+    afkProtein,
+    afkProteinLoading,
+    protReg,
+    protRegLoading,
+    protRegError,
+  } = useProteinData(uniprot);
 
-  const [selectedSite, setSelectedSite] = useState(null);
-  const [activeTab, setActiveTab] = useState('sites'); // sites | cellfunc | ppi | regulation | kinases | variants
+  const [selectedSiteId, setSelectedSiteId] = useState(null);
   const [expandSummary, setExpandSummary] = useState(false);
+
+  // Hoisted SiteMatrixTable state (persists across tab switches!)
   const [siteFilter, setSiteFilter] = useState('');
+  const [preset, setPreset] = useState('all');
   const [siteSort, setSiteSort] = useState({ key: 'functional_score', dir: 'desc' });
+  const [pinnedSiteIds, setPinnedSiteIds] = useState([]);
+
+  // Hoisted live EBI variants (persists across tab switches; resets per protein)
+  const [liveVariants, setLiveVariants] = useState(null);
+
+  // Partner-specific 3D interface focus
   const [highlightPpiIn3D, setHighlightPpiIn3D] = useState(false);
+  const [focusedInterface, setFocusedInterface] = useState(null); // { residues, label } | null
 
   const workspaceRef = useRef(null);
+  const tabsRef = useRef(null);
 
+  // URL-synced tab & kinase mode
+  const urlTab = searchParams.get('tab');
+  const activeTab = VALID_TABS.has(urlTab) ? urlTab : 'sites';
+  const urlMode = searchParams.get('mode');
+  const kinaseMode =
+    urlMode === 'downstream' || urlMode === 'upstream'
+      ? urlMode
+      : enrichedSites.length === 0 && isKinase
+      ? 'downstream'
+      : 'upstream';
+
+  // Reset per-protein UI state when switching to a different protein
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setAfkSummary(null);
+    setSelectedSiteId(null);
+    setExpandSummary(false);
+    setSiteFilter('');
+    setPreset('all');
+    setPinnedSiteIds([]);
+    setLiveVariants(null);
     setHighlightPpiIn3D(false);
-
-    api
-      .getProtein(uniprot)
-      .then((res) => {
-        if (cancelled) return;
-        setData(res);
-        const sites = res.sites || [];
-        const qPos = searchParams.get('site');
-        let initial = null;
-        if (qPos) {
-          initial = sites.find((s) => String(s.position) === String(qPos));
-        }
-        if (!initial && sites.length > 0) {
-          // Pick highest functional score site by default
-          initial = [...sites].sort(
-            (a, b) => (b.functional_score ?? -1) - (a.functional_score ?? -1)
-          )[0];
-        }
-        setSelectedSite(initial || null);
-
-        // Fetch AlphaFold Kinome enzyme summary in background
-        const resolvedAcc = res?.protein?.uniprot || uniprot;
-        api
-          .getAlphaFoldKinomeSummary(resolvedAcc)
-          .then((summaryRes) => {
-            if (!cancelled) setAfkSummary(summaryRes);
-          })
-          .catch(() => {});
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err.message || 'Failed to load protein record.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    setFocusedInterface(null);
   }, [uniprot]);
 
+  // Sync selectedSite whenever enrichedSites load OR ?site= changes on the SAME protein
+  const urlSiteParam = searchParams.get('site');
+  useEffect(() => {
+    if (!enrichedSites.length) return;
+    if (urlSiteParam) {
+      const posNum = Number(urlSiteParam);
+      const match =
+        enrichedByPosition.get(posNum) ||
+        enrichedSites.find((s) => String(s.position) === String(urlSiteParam));
+      if (match) {
+        setSelectedSiteId(match.site_id);
+        return;
+      }
+    }
+    // If nothing selected yet for this protein, default to highest functional score site
+    if (!selectedSiteId || !enrichedBySiteId.has(selectedSiteId)) {
+      const top = [...enrichedSites].sort(
+        (a, b) => (b.functional_score ?? -1) - (a.functional_score ?? -1)
+      )[0];
+      if (top) setSelectedSiteId(top.site_id);
+    }
+  }, [enrichedSites, enrichedByPosition, enrichedBySiteId, urlSiteParam, selectedSiteId]);
+
+  const selectedSite = useMemo(() => {
+    if (!selectedSiteId) return null;
+    return enrichedBySiteId.get(selectedSiteId) || null;
+  }, [selectedSiteId, enrichedBySiteId]);
+
+  const updateParams = (updates, { replace = true } = {}) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [k, v] of Object.entries(updates)) {
+          if (v === null || v === undefined || v === '') {
+            next.delete(k);
+          } else {
+            next.set(k, String(v));
+          }
+        }
+        return next;
+      },
+      { replace }
+    );
+  };
+
   const handleSelectSite = (site) => {
-    setSelectedSite(site);
-    if (site && site.position) {
-      setSearchParams({ site: String(site.position) }, { replace: true });
+    if (!site) return;
+    setSelectedSiteId(site.site_id);
+    if (site.position) {
+      updateParams({ site: String(site.position) }, { replace: true });
     }
   };
 
-  const handleShowPpiIn3D = () => {
-    setHighlightPpiIn3D(true);
+  const handleSelectTab = (tab, extra = {}) => {
+    if (!VALID_TABS.has(tab)) return;
+    const updates = { tab, ...extra };
+    if (tab !== 'kinases' && !extra.mode) {
+      updates.mode = null;
+    }
+    updateParams(updates, { replace: false });
+  };
+
+  const handleKinaseModeChange = (nextMode) => {
+    updateParams({ tab: 'kinases', mode: nextMode }, { replace: true });
+  };
+
+  const handleHeaderKinaseClick = () => {
+    updateParams({ tab: 'kinases', mode: 'downstream' }, { replace: false });
+    if (tabsRef.current) {
+      tabsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleTogglePin = (siteId) => {
+    if (!siteId) return;
+    setPinnedSiteIds((prev) => {
+      if (prev.includes(siteId)) {
+        return prev.filter((id) => id !== siteId);
+      }
+      if (prev.length >= 4) return prev;
+      return [...prev, siteId];
+    });
+  };
+
+  const handleFocusPpiIn3D = (payload) => {
+    if (payload && Array.isArray(payload.residues)) {
+      setFocusedInterface(
+        payload.residues.length > 0
+          ? { residues: payload.residues, label: payload.label || 'Partner' }
+          : null
+      );
+      setHighlightPpiIn3D(true);
+    } else if (payload && typeof payload === 'object') {
+      // Called directly with a PPI row object (e.g., from SiteDossier)
+      const residues = parseRowInterfaceResidues(payload);
+      setFocusedInterface(
+        residues.length > 0
+          ? { residues, label: payload.gene_y || payload.uniprot_y || 'Partner' }
+          : null
+      );
+      setHighlightPpiIn3D(true);
+    } else {
+      setHighlightPpiIn3D(true);
+    }
+
     if (workspaceRef.current) {
       workspaceRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-  };
-
-  const protein = data?.protein || null;
-  const sites = data?.sites || [];
-  const cellularFunctions = data?.cellular_functions || [];
-  const ppiRegulations = data?.ppi_regulations || [];
-  const partnerInPpi = data?.partner_in_ppi || [];
-  const variants = data?.variants || [];
-  const kinases = data?.kinases || [];
-  const knownSubstrates = data?.known_substrates || [];
-  const signatures = data?.signatures || [];
-  const isKinase = Boolean(
-    afkSummary?.is_kinase || knownSubstrates.length > 0 || (protein?.known_substrate_count ?? 0) > 0
-  );
-
-  const filteredSortedSites = useMemo(() => {
-    const q = siteFilter.trim().toLowerCase();
-    const list = q
-      ? sites.filter((s) => {
-          const lbl = `${s.residue}${s.position}`.toLowerCase();
-          return (
-            lbl.includes(q) ||
-            String(s.position).includes(q) ||
-            (s.hc_cell_funcs || '').toLowerCase().includes(q) ||
-            (s.domain_uniprot || '').toLowerCase().includes(q)
-          );
-        })
-      : [...sites];
-
-    list.sort((a, b) => {
-      const av = a[siteSort.key] ?? -Infinity;
-      const bv = b[siteSort.key] ?? -Infinity;
-      return siteSort.dir === 'asc' ? Number(av) - Number(bv) : Number(bv) - Number(av);
-    });
-    return list;
-  }, [sites, siteFilter, siteSort]);
-
-  const toggleSiteSort = (key) => {
-    setSiteSort((prev) =>
-      prev.key === key
-        ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' }
-        : { key, dir: key === 'position' ? 'asc' : 'desc' }
-    );
   };
 
   if (loading) {
@@ -176,11 +236,14 @@ export default function ProteinPage() {
               <h1 className="protein-gene-title">{protein.gene_name || protein.uniprot}</h1>
               <span className="protein-uniprot-badge">{protein.uniprot}</span>
               {isKinase && (
-                <span
-                  className="kinase-header-badge"
+                <button
+                  type="button"
+                  className="kinase-header-badge kinase-header-badge--btn"
+                  onClick={handleHeaderKinaseClick}
                   title={
-                    afkSummary?.kinase_description ||
-                    'Protein kinase / phosphatase with curated or AlphaFold Kinome substrates'
+                    afkSummary?.kinase_description
+                      ? `${afkSummary.kinase_description} — Click to view downstream substrates`
+                      : 'Click to view downstream substrates of this kinase'
                   }
                 >
                   Kinase
@@ -190,7 +253,7 @@ export default function ProteinPage() {
                       {afkSummary.kinase_family ? ` / ${afkSummary.kinase_family}` : ''}
                     </span>
                   )}
-                </span>
+                </button>
               )}
               {protein.entry_name && (
                 <span className="mono text-xs text-subtle">{protein.entry_name}</span>
@@ -232,7 +295,9 @@ export default function ProteinPage() {
               AlphaFold DB <ExternalLink size={12} />
             </a>
             <a
-              href={`https://qptm.omicsbio.info/result.php?keyword=${encodeURIComponent(protein.uniprot)}`}
+              href={`https://qptm.omicsbio.info/result.php?keyword=${encodeURIComponent(
+                protein.uniprot
+              )}`}
               target="_blank"
               rel="noreferrer"
               className="btn btn-sm"
@@ -269,7 +334,7 @@ export default function ProteinPage() {
         {/* 5 Crisp Summary Stats */}
         <div className="protein-kpi-strip">
           <div>
-            <div className="kpi-item-val">{formatNumber(sites.length)}</div>
+            <div className="kpi-item-val">{formatNumber(enrichedSites.length)}</div>
             <div className="kpi-item-lbl">Total Phosphosites</div>
           </div>
           <div>
@@ -287,7 +352,7 @@ export default function ProteinPage() {
             <div className="kpi-item-val">
               {formatNumber(
                 protein.cell_func_site_count ??
-                  sites.filter((s) => s.has_hc_cell_func).length
+                  enrichedSites.filter((s) => s.has_hc_cell_func).length
               )}
             </div>
             <div className="kpi-item-lbl">High-Conf Cellular Function Sites</div>
@@ -303,40 +368,57 @@ export default function ProteinPage() {
         </div>
       </section>
 
-      {/* Synchronized Visual Workspace: 1D Lollipop Track + 3D AlphaFold Viewer */}
+      {/* Synchronized Visual Workspace: 1D Multi-Modal Lollipop Track + 3D AlphaFold Viewer */}
       <section ref={workspaceRef} className="visual-workspace">
         <LollipopTrack
           protein={protein}
-          sites={sites}
+          sites={enrichedSites}
           variants={variants}
           selectedSite={selectedSite}
           onSelectSite={handleSelectSite}
         />
         <AlphaFoldViewer
           uniprot={protein.uniprot}
-          sites={sites}
+          sites={enrichedSites}
           ppiRegulations={ppiRegulations}
           variants={variants}
           selectedSite={selectedSite}
           onSelectSite={handleSelectSite}
           externalHighlightPpi={highlightPpiIn3D}
+          focusedInterfaceResidues={focusedInterface?.residues || null}
+          focusedPartnerLabel={focusedInterface?.label || null}
+          onClearFocusedInterface={() => setFocusedInterface(null)}
         />
       </section>
 
+      {/* Persistent Cross-Modal Site Dossier (stays anchored across ALL tabs!) */}
+      <SiteDossier
+        protein={protein}
+        site={selectedSite}
+        allSites={enrichedSites}
+        afkProteinLoading={afkProteinLoading}
+        onSelectSite={handleSelectSite}
+        onSelectTab={handleSelectTab}
+        onFocusPpiIn3D={handleFocusPpiIn3D}
+        isPinned={Boolean(selectedSite && pinnedSiteIds.includes(selectedSite.site_id))}
+        pinnedCount={pinnedSiteIds.length}
+        onTogglePin={handleTogglePin}
+      />
+
       {/* 6 Clean Data Tabs */}
-      <nav className="tabs-bar" aria-label="Protein data modalities">
+      <nav ref={tabsRef} className="tabs-bar" aria-label="Protein data modalities">
         <button
           type="button"
           className={`tab-btn ${activeTab === 'sites' ? 'active' : ''}`}
-          onClick={() => setActiveTab('sites')}
+          onClick={() => handleSelectTab('sites')}
         >
-          Phosphosites &amp; Functional Score
-          <span className="tab-count">{sites.length}</span>
+          All Sites Matrix
+          <span className="tab-count">{enrichedSites.length}</span>
         </button>
         <button
           type="button"
           className={`tab-btn ${activeTab === 'cellfunc' ? 'active' : ''}`}
-          onClick={() => setActiveTab('cellfunc')}
+          onClick={() => handleSelectTab('cellfunc')}
         >
           Cellular Functions
           <span className="tab-count">
@@ -346,7 +428,7 @@ export default function ProteinPage() {
         <button
           type="button"
           className={`tab-btn ${activeTab === 'ppi' ? 'active' : ''}`}
-          onClick={() => setActiveTab('ppi')}
+          onClick={() => handleSelectTab('ppi')}
         >
           Protein Interactions
           <span className="tab-count">{ppiRegulations.length + partnerInPpi.length}</span>
@@ -354,15 +436,17 @@ export default function ProteinPage() {
         <button
           type="button"
           className={`tab-btn ${activeTab === 'regulation' ? 'active' : ''}`}
-          onClick={() => setActiveTab('regulation')}
+          onClick={() => handleSelectTab('regulation')}
         >
           Condition Regulation
-          <span className="tab-count">qPTM</span>
+          <span className="tab-count">
+            {protReg?.total_events ? formatNumber(protReg.total_events) : 'qPTM'}
+          </span>
         </button>
         <button
           type="button"
           className={`tab-btn ${activeTab === 'kinases' ? 'active' : ''}`}
-          onClick={() => setActiveTab('kinases')}
+          onClick={() => handleSelectTab('kinases')}
         >
           Kinase Signaling
           <span className="tab-count">
@@ -374,153 +458,36 @@ export default function ProteinPage() {
         <button
           type="button"
           className={`tab-btn ${activeTab === 'variants' ? 'active' : ''}`}
-          onClick={() => setActiveTab('variants')}
+          onClick={() => handleSelectTab('variants')}
         >
           Disease Variants
           <span className="tab-count">{variants.length}</span>
         </button>
       </nav>
 
-      {/* Tab 1: Phosphosites & Functional Score */}
+      {/* Tab 1: All Sites Multi-Modal Matrix (default) */}
       {activeTab === 'sites' && (
-        <div>
-          <SiteInspector site={selectedSite} protein={protein} />
-
-          <div className="panel">
-            <div className="panel-header">
-              <div>
-                <div className="panel-title">
-                  All Phosphosites on {protein.gene_name || protein.uniprot} (
-                  {filteredSortedSites.length})
-                </div>
-                <div className="panel-subtitle">
-                  Click any row to update the Site Deep-Dive Inspector and zoom the 3D AlphaFold
-                  structure
-                </div>
-              </div>
-              <input
-                type="text"
-                className="input"
-                style={{ width: 220, padding: '5px 10px', fontSize: '0.8rem' }}
-                placeholder="Filter by site, process, domain..."
-                value={siteFilter}
-                onChange={(e) => setSiteFilter(e.target.value)}
-              />
-            </div>
-
-            <div className="data-table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th className="sortable" onClick={() => toggleSiteSort('position')}>
-                      Site <ArrowUpDown size={11} />
-                    </th>
-                    <th className="sortable" onClick={() => toggleSiteSort('functional_score')}>
-                      Functional Score <ArrowUpDown size={11} />
-                    </th>
-                    <th>4-Pillar</th>
-                    <th className="sortable" onClick={() => toggleSiteSort('w0_mya')}>
-                      Age (MYA) <ArrowUpDown size={11} />
-                    </th>
-                    <th className="sortable" onClick={() => toggleSiteSort('spectral_counts')}>
-                      MS Counts <ArrowUpDown size={11} />
-                    </th>
-                    <th>Structural / PSP</th>
-                    <th>Cellular Functions</th>
-                    <th className="sortable" onClick={() => toggleSiteSort('ppi_reg_count')}>
-                      PPIs <ArrowUpDown size={11} />
-                    </th>
-                    <th>Kinases</th>
-                    <th>Variants</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredSortedSites.map((s) => {
-                    const isSel = selectedSite && selectedSite.site_id === s.site_id;
-                    const hcList = (s.hc_cell_funcs || '')
-                      .split(',')
-                      .map((x) => x.trim())
-                      .filter(Boolean);
-                    return (
-                      <tr
-                        key={s.site_id}
-                        className={`row-clickable ${isSel ? 'row-selected' : ''}`}
-                        onClick={() => handleSelectSite(s)}
-                      >
-                        <td className="mono" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
-                          {s.residue}
-                          {s.position}
-                        </td>
-                        <td>
-                          <ScoreBar score={s.functional_score} />
-                        </td>
-                        <td>
-                          <PillarMiniBars site={s} />
-                        </td>
-                        <td className="mono">
-                          {s.w0_mya !== null && s.w0_mya !== undefined
-                            ? Math.round(s.w0_mya)
-                            : '—'}
-                        </td>
-                        <td className="mono">{formatNumber(s.spectral_counts)}</td>
-                        <td>
-                          <div className="flex-row flex-wrap" style={{ gap: 4 }}>
-                            {Boolean(s.is_known_psp) && <span className="tag tag-teal">PSP</span>}
-                            {Boolean(s.is_hotspot) && <span className="tag tag-amber">Hotspot</span>}
-                            {Boolean(s.is_interface) && <span className="tag tag-blue">Interface</span>}
-                            {!s.is_known_psp && !s.is_hotspot && !s.is_interface && (
-                              <span className="text-subtle">—</span>
-                            )}
-                          </div>
-                        </td>
-                        <td>
-                          {hcList.length > 0 ? (
-                            <div className="flex-row flex-wrap" style={{ gap: 4 }}>
-                              {hcList.map((slug) => (
-                                <span key={slug} className="tag tag-teal">
-                                  {PROCESS_MAP[slug]?.short || slug}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="text-subtle">—</span>
-                          )}
-                        </td>
-                        <td className="mono">
-                          {s.ppi_reg_count > 0 ? (
-                            <span className="tag tag-blue">{s.ppi_reg_count}</span>
-                          ) : (
-                            '0'
-                          )}
-                        </td>
-                        <td className="mono">
-                          {s.kinase_count > 0
-                            ? s.kinase_count
-                            : Array.isArray(s.kinases) && s.kinases.length > 0
-                            ? s.kinases.length
-                            : '0'}
-                        </td>
-                        <td className="mono">
-                          {s.nearby_pathogenic_variants > 0 ? (
-                            <span className="tag tag-red">{s.nearby_pathogenic_variants}</span>
-                          ) : (
-                            '0'
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+        <SiteMatrixTable
+          protein={protein}
+          enrichedSites={enrichedSites}
+          selectedSite={selectedSite}
+          onSelectSite={handleSelectSite}
+          siteFilter={siteFilter}
+          setSiteFilter={setSiteFilter}
+          preset={preset}
+          setPreset={setPreset}
+          siteSort={siteSort}
+          setSiteSort={setSiteSort}
+          pinnedSiteIds={pinnedSiteIds}
+          onTogglePin={handleTogglePin}
+          onClearPins={() => setPinnedSiteIds([])}
+        />
       )}
 
       {/* Tab 2: Cellular Functions (van Gerwen 2026) */}
       {activeTab === 'cellfunc' && (
         <CellularFunctionTab
-          sites={sites}
+          sites={enrichedSites}
           cellularFunctions={cellularFunctions}
           selectedSite={selectedSite}
           onSelectSite={handleSelectSite}
@@ -532,10 +499,10 @@ export default function ProteinPage() {
         <PpiTab
           ppiRegulations={ppiRegulations}
           partnerInPpi={partnerInPpi}
-          sites={sites}
+          sites={enrichedSites}
           selectedSite={selectedSite}
           onSelectSite={handleSelectSite}
-          onShowIn3D={handleShowPpiIn3D}
+          onShowIn3D={handleFocusPpiIn3D}
         />
       )}
 
@@ -543,10 +510,14 @@ export default function ProteinPage() {
       {activeTab === 'regulation' && (
         <RegulationTab
           uniprot={protein.uniprot}
-          sites={sites}
+          sites={enrichedSites}
           signatures={signatures}
           selectedSite={selectedSite}
           onSelectSite={handleSelectSite}
+          onSelectTab={handleSelectTab}
+          protReg={protReg}
+          protRegLoading={protRegLoading}
+          protRegError={protRegError}
         />
       )}
 
@@ -555,10 +526,15 @@ export default function ProteinPage() {
         <KinaseSignalingTab
           uniprot={protein.uniprot}
           protein={protein}
-          sites={sites}
+          sites={enrichedSites}
           kinases={kinases}
           knownSubstrates={knownSubstrates}
+          signatures={signatures}
           afkSummary={afkSummary}
+          afkProtein={afkProtein}
+          afkProteinLoading={afkProteinLoading}
+          mode={kinaseMode}
+          onModeChange={handleKinaseModeChange}
           selectedSite={selectedSite}
           onSelectSite={handleSelectSite}
         />
@@ -568,8 +544,12 @@ export default function ProteinPage() {
       {activeTab === 'variants' && (
         <VariantsTab
           uniprot={protein.uniprot}
+          sites={enrichedSites}
           variants={variants}
           selectedSite={selectedSite}
+          onSelectSite={handleSelectSite}
+          liveVariants={liveVariants}
+          setLiveVariants={setLiveVariants}
         />
       )}
     </div>

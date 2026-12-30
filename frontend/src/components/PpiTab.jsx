@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Box, ArrowUpDown } from 'lucide-react';
 import { formatSci, formatScore } from '../api';
+import { parseRowInterfaceResidues } from '../hooks/useProteinData';
 
 export default function PpiTab({
   ppiRegulations = [],
@@ -55,7 +56,8 @@ export default function PpiTab({
       <div className="panel">
         <div className="state-box">
           <div className="state-box-title">No Phosphorylation-Dependent PPI Regulations</div>
-          No significant phosphorylation–interaction associations were reported for this protein in Ogata et al. (2026).
+          No significant phosphorylation–interaction associations were reported for this protein in
+          Ogata et al. (2026).
         </div>
       </div>
     );
@@ -72,16 +74,19 @@ export default function PpiTab({
                 Phosphorylation–Interaction Effect Plot (Ogata et al. 2026)
               </div>
               <div className="panel-subtitle">
-                Regression effect size (<span className="mono">β</span>: stabilizing &gt; 0 vs. destabilizing &lt; 0) plotted against{' '}
-                <span className="mono">-log10(FDR)</span>. Click any point to focus its phosphosite.
+                Regression effect size (<span className="mono">β</span>: stabilizing &gt; 0 vs.
+                destabilizing &lt; 0) plotted against <span className="mono">-log10(FDR)</span>.
+                Click any point to focus its phosphosite.
               </div>
             </div>
             <div className="flex-row text-xs text-muted">
               <span className="legend-item">
-                <span className="legend-dot" style={{ background: '#0F766E' }} /> Stabilizing (β &gt; 0)
+                <span className="legend-dot" style={{ background: '#0F766E' }} /> Stabilizing (β
+                &gt; 0)
               </span>
               <span className="legend-item">
-                <span className="legend-dot" style={{ background: '#B91C1C' }} /> Destabilizing (β &lt; 0)
+                <span className="legend-dot" style={{ background: '#B91C1C' }} /> Destabilizing (β
+                &lt; 0)
               </span>
               <span className="legend-item">
                 <span
@@ -107,17 +112,22 @@ export default function PpiTab({
                 const padB = 38;
                 const pw = 740 - padL - padR;
                 const ph = 240 - padT - padB;
-                const xScale = (x) => padL + ((x + plotStats.maxAbsX) / (2 * plotStats.maxAbsX)) * pw;
+                const xScale = (x) =>
+                  padL + ((x + plotStats.maxAbsX) / (2 * plotStats.maxAbsX)) * pw;
                 const yScale = (y) => padT + ph - (y / plotStats.maxY) * ph;
                 const zeroX = xScale(0);
                 const fdr05Y = yScale(-Math.log10(0.05));
 
                 return (
                   <>
-                    {/* Axes & Grid */}
-                    <line x1={padL} x2={740 - padR} y1={padT + ph} y2={padT + ph} stroke="#CBD5E1" />
+                    <line
+                      x1={padL}
+                      x2={740 - padR}
+                      y1={padT + ph}
+                      y2={padT + ph}
+                      stroke="#CBD5E1"
+                    />
                     <line x1={padL} x2={padL} y1={padT} y2={padT + ph} stroke="#CBD5E1" />
-                    {/* Zero beta vertical line */}
                     <line
                       x1={zeroX}
                       x2={zeroX}
@@ -126,7 +136,6 @@ export default function PpiTab({
                       stroke="#94A3B8"
                       strokeDasharray="4 3"
                     />
-                    {/* FDR = 0.05 line */}
                     {fdr05Y >= padT && fdr05Y <= padT + ph && (
                       <>
                         <line
@@ -150,7 +159,6 @@ export default function PpiTab({
                       </>
                     )}
 
-                    {/* X ticks */}
                     {[-1, -0.5, 0, 0.5, 1].map((frac) => {
                       const val = frac * plotStats.maxAbsX;
                       const cx = xScale(val);
@@ -189,7 +197,6 @@ export default function PpiTab({
                       -log10(FDR)
                     </text>
 
-                    {/* Points */}
                     {plotStats.pts.map(({ p, xVal, yVal }, idx) => {
                       const cx = xScale(xVal);
                       const cy = yScale(yVal);
@@ -238,7 +245,8 @@ export default function PpiTab({
                   {hovered.p.position} → {hovered.p.gene_y}
                 </div>
                 <div style={{ color: '#CBD5E1', marginTop: 2 }}>
-                  β = {Number(hovered.p.beta).toFixed(3)} ({hovered.p.beta >= 0 ? 'Stabilizing' : 'Destabilizing'})
+                  β = {Number(hovered.p.beta).toFixed(3)} (
+                  {hovered.p.beta >= 0 ? 'Stabilizing' : 'Destabilizing'})
                   <br />
                   FDR = {formatSci(hovered.p.fdr)}
                   {hovered.p.pdockq ? ` · pDockQ ${formatScore(hovered.p.pdockq, 2)}` : ''}
@@ -253,11 +261,10 @@ export default function PpiTab({
       {sorted.length > 0 && (
         <div className="panel">
           <div className="panel-header">
-            <div className="panel-title">
-              Regulated Protein Interactions ({sorted.length})
-            </div>
+            <div className="panel-title">Regulated Protein Interactions ({sorted.length})</div>
             <span className="text-xs text-muted">
-              Click partner gene to open its PTMfunc page
+              Click partner gene to open its PPI tab · Click 3D to highlight that partner&apos;s
+              interface
             </span>
           </div>
           <div className="data-table-wrap">
@@ -270,7 +277,8 @@ export default function PpiTab({
                   <th>Partner Protein</th>
                   <th>Direction</th>
                   <th className="sortable" onClick={() => toggleSort('beta')}>
-                    Effect (<span style={{ textTransform: 'none' }}>β</span>) <ArrowUpDown size={11} />
+                    Effect (<span style={{ textTransform: 'none' }}>β</span>){' '}
+                    <ArrowUpDown size={11} />
                   </th>
                   <th className="sortable" onClick={() => toggleSort('fdr')}>
                     FDR <ArrowUpDown size={11} />
@@ -288,6 +296,7 @@ export default function PpiTab({
                   const isStab = Number(p.beta) >= 0;
                   const isSel = selectedSite && selectedSite.site_id === p.site_id;
                   const sObj = siteLookup.get(p.site_id);
+                  const rowResidues = parseRowInterfaceResidues(p);
                   return (
                     <tr
                       key={p.id || `${p.site_id}-${p.gene_y}-${idx}`}
@@ -304,10 +313,10 @@ export default function PpiTab({
                       <td>
                         {p.uniprot_y ? (
                           <Link
-                            to={`/protein/${encodeURIComponent(p.uniprot_y)}`}
+                            to={`/protein/${encodeURIComponent(p.uniprot_y)}?tab=ppi`}
                             style={{ fontWeight: 600 }}
                           >
-                            {p.gene_y}
+                            {p.gene_y || p.uniprot_y}
                           </Link>
                         ) : (
                           <strong>{p.gene_y}</strong>
@@ -361,9 +370,19 @@ export default function PpiTab({
                           className="btn btn-sm"
                           onClick={() => {
                             if (sObj && onSelectSite) onSelectSite(sObj);
-                            if (onShowIn3D) onShowIn3D(p);
+                            if (onShowIn3D) {
+                              onShowIn3D({
+                                residues: rowResidues,
+                                label: p.gene_y || p.uniprot_y || 'Partner',
+                                ppi: p,
+                              });
+                            }
                           }}
-                          title="Focus site and highlight PPI interface residues in 3D viewer"
+                          title={
+                            rowResidues.length > 0
+                              ? `Highlight ${p.gene_y || p.uniprot_y} interface (${rowResidues.length} residues) in 3D`
+                              : `Focus ${p.residue}${p.position} in 3D viewer`
+                          }
                         >
                           <Box size={12} /> 3D
                         </button>
@@ -405,20 +424,22 @@ export default function PpiTab({
               <tbody>
                 {partnerInPpi.map((p, idx) => {
                   const isStab = Number(p.beta) >= 0;
+                  const targetUrl = `/protein/${encodeURIComponent(p.uniprot_x)}?site=${encodeURIComponent(
+                    p.position
+                  )}&tab=ppi`;
                   return (
                     <tr key={p.id || `partner-${idx}`}>
                       <td>
-                        <Link
-                          to={`/protein/${encodeURIComponent(p.uniprot_x)}?site=${p.position}`}
-                          style={{ fontWeight: 600 }}
-                        >
+                        <Link to={targetUrl} style={{ fontWeight: 600 }}>
                           {p.gene_x || p.uniprot_x}
                         </Link>
                         <div className="mono text-xs text-subtle">{p.uniprot_x}</div>
                       </td>
-                      <td className="mono">
-                        {p.residue}
-                        {p.position}
+                      <td className="mono" style={{ fontWeight: 600 }}>
+                        <Link to={targetUrl}>
+                          {p.residue}
+                          {p.position}
+                        </Link>
                       </td>
                       <td>
                         <span className={`tag ${isStab ? 'tag-teal' : 'tag-red'}`}>

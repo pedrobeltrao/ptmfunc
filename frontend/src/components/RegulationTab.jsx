@@ -1,6 +1,17 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { ExternalLink, RefreshCw } from 'lucide-react';
-import { api, formatSci } from '../api';
+import { Link } from 'react-router-dom';
+import { ExternalLink, Sparkles, ArrowRight } from 'lucide-react';
+import { api, formatSci, getAfkTierMeta, kinaseGroupColor } from '../api';
+
+function extractKinaseFromSignature(sigName) {
+  const s = String(sigName || '').trim();
+  if (!s.toUpperCase().startsWith('KINASE-')) return null;
+  const rest = s.slice(7);
+  const parts = rest.split('_');
+  const candidate = parts.length > 1 ? parts[parts.length - 1] : rest;
+  const clean = candidate.replace(/[^A-Za-z0-9-]/g, '').toUpperCase();
+  return clean || null;
+}
 
 export default function RegulationTab({
   uniprot,
@@ -8,37 +19,19 @@ export default function RegulationTab({
   signatures = [],
   selectedSite,
   onSelectSite,
+  onSelectTab,
+  // Hoisted protein-level qPTM regulation from useProteinData
+  protReg = null,
+  protRegLoading = false,
+  protRegError = null,
 }) {
-  const [protReg, setProtReg] = useState(null);
-  const [protLoading, setProtLoading] = useState(false);
-  const [protError, setProtError] = useState(null);
-
   const [siteReg, setSiteReg] = useState(null);
   const [siteLoading, setSiteLoading] = useState(false);
   const [siteError, setSiteError] = useState(null);
 
   const [condFilter, setCondFilter] = useState('');
-
-  // Load protein-level qPTM summary on mount / uniprot change
-  useEffect(() => {
-    let cancelled = false;
-    setProtLoading(true);
-    setProtError(null);
-    api
-      .getProteinRegulation(uniprot)
-      .then((data) => {
-        if (!cancelled) setProtReg(data);
-      })
-      .catch((err) => {
-        if (!cancelled) setProtError(err.message || 'Could not fetch qPTM protein summary.');
-      })
-      .finally(() => {
-        if (!cancelled) setProtLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [uniprot]);
+  const [sigScope, setSigScope] = useState('site'); // 'site' | 'protein'
+  const [showAllQptmPills, setShowAllQptmPills] = useState(false);
 
   // Load site-level qPTM quantitative regulation when selectedSite changes
   useEffect(() => {
@@ -65,7 +58,7 @@ export default function RegulationTab({
     };
   }, [uniprot, selectedSite?.position]);
 
-  // Normalize events array from backend response
+  // Normalize events array (preserving proteome_log2_ratio!)
   const rawEvents = useMemo(() => {
     if (!siteReg) return [];
     const list = siteReg.events || siteReg.regulations || siteReg.data || [];
@@ -73,9 +66,15 @@ export default function RegulationTab({
     return list
       .map((e, idx) => {
         const log2 = Number(e.log2_ratio ?? e.log2Ratio ?? e.log2fc ?? e.ratio ?? 0);
+        const rawProt = e.proteome_log2_ratio;
+        const protLog2 =
+          rawProt !== null && rawProt !== undefined && Number.isFinite(Number(rawProt))
+            ? Number(rawProt)
+            : null;
         return {
           id: e.id || idx,
           log2_ratio: Number.isFinite(log2) ? log2 : 0,
+          proteome_log2_ratio: protLog2,
           p_value: e.p_value ?? e.pvalue ?? e.fdr ?? null,
           condition: e.condition || e.detail_condition || e.treatment || 'Condition',
           detail_condition: e.detail_condition || e.condition || '',
@@ -101,26 +100,47 @@ export default function RegulationTab({
     return [...list].sort((a, b) => b.log2_ratio - a.log2_ratio);
   }, [rawEvents, condFilter]);
 
-  // Waterfall plot bars (top up + top down, up to 36 bars)
   const waterfallBars = useMemo(() => {
     if (filteredEvents.length <= 36) return filteredEvents;
     const up = filteredEvents.filter((e) => e.log2_ratio >= 0).slice(0, 18);
-    const down = filteredEvents
-      .filter((e) => e.log2_ratio < 0)
-      .slice(-18);
+    const down = filteredEvents.filter((e) => e.log2_ratio < 0).slice(-18);
     return [...up, ...down];
   }, [filteredEvents]);
 
-  const siteSignatures = useMemo(() => {
-    if (!selectedSite) return signatures || [];
-    const matching = (signatures || []).filter((s) => s.site_id === selectedSite.site_id);
-    return matching.length > 0 ? matching : signatures || [];
+  // Separate This Site vs All Protein PTMsigDB signatures (NEVER silently fall back!)
+  const exactSiteSignatures = useMemo(() => {
+    if (!selectedSite) return [];
+    return (signatures || []).filter(
+      (s) =>
+        s.site_id === selectedSite.site_id || Number(s.position) === Number(selectedSite.position)
+    );
   }, [signatures, selectedSite]);
+
+  const displayedSignatures = sigScope === 'site' ? exactSiteSignatures : signatures || [];
 
   const proteinRegSites = useMemo(() => {
     if (!protReg) return [];
-    return protReg.phospho_sites || protReg.ptm_sites || protReg.sites || protReg.regulated_sites || [];
+    return (
+      protReg.phospho_sites ||
+      protReg.ptm_sites ||
+      protReg.sites ||
+      protReg.regulated_sites ||
+      []
+    );
   }, [protReg]);
+
+  const siteByPos = useMemo(() => {
+    const m = new Map();
+    for (const s of sites || []) {
+      m.set(Number(s.position), s);
+    }
+    return m;
+  }, [sites]);
+
+  const curatedKinases = selectedSite?.curatedKinases || [];
+  const afkPred = selectedSite?.afkPrediction || null;
+  const afkTierMeta = afkPred ? getAfkTierMeta(afkPred.tier) : null;
+  const visibleRegPills = showAllQptmPills ? proteinRegSites : proteinRegSites.slice(0, 18);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -132,7 +152,8 @@ export default function RegulationTab({
               qPTM 3.0 Condition-Specific Regulation ({uniprot})
             </div>
             <div className="panel-subtitle">
-              Live quantitative phosphoproteomics across drug perturbations, signaling stimuli, diseases, and time courses
+              Live quantitative phosphoproteomics across drug perturbations, signaling stimuli,
+              diseases, and time courses
             </div>
           </div>
           <div className="flex-row">
@@ -169,19 +190,21 @@ export default function RegulationTab({
         </div>
 
         <div className="panel-body">
-          {protLoading && (
+          {protRegLoading && (
             <div className="flex-row text-sm text-muted">
               <span className="spinner" style={{ width: 16, height: 16 }} />
               Fetching protein-level condition summary from qPTM 3.0…
             </div>
           )}
-          {protError && <div className="error-banner">{protError}</div>}
-          {!protLoading && !protError && (
-            <div className="flex-row flex-wrap" style={{ gap: 10 }}>
+          {protRegError && <div className="error-banner">{protRegError}</div>}
+          {!protRegLoading && !protRegError && (
+            <div className="flex-row flex-wrap" style={{ gap: 8 }}>
               <span className="tag tag-teal">
                 Regulated Phosphosites:{' '}
                 <strong className="mono">
-                  {Array.isArray(proteinRegSites) ? proteinRegSites.length : protReg?.total_sites ?? '—'}
+                  {Array.isArray(proteinRegSites)
+                    ? proteinRegSites.length
+                    : protReg?.total_sites ?? '—'}
                 </strong>
               </span>
               {protReg?.total_events !== undefined && (
@@ -194,35 +217,147 @@ export default function RegulationTab({
                   Unique Conditions: <strong className="mono">{protReg.total_conditions}</strong>
                 </span>
               )}
-              {Array.isArray(proteinRegSites) &&
-                proteinRegSites.slice(0, 12).map((rs, idx) => {
-                  const pos = Number(rs.position ?? rs.pos);
-                  const matchSite = sites.find((s) => Number(s.position) === pos);
-                  const isSel = selectedSite && Number(selectedSite.position) === pos;
-                  return (
-                    <button
-                      key={`${pos}-${idx}`}
-                      type="button"
-                      className={`btn btn-sm ${isSel ? 'btn-active' : ''}`}
-                      onClick={() => matchSite && onSelectSite && onSelectSite(matchSite)}
-                      disabled={!matchSite}
-                    >
-                      <span className="mono">
-                        {rs.residue || matchSite?.residue || 'p'}
-                        {pos}
+              {visibleRegPills.map((rs, idx) => {
+                const pos = Number(rs.position ?? rs.pos);
+                const matchSite = siteByPos.get(pos);
+                const isSel = selectedSite && Number(selectedSite.position) === pos;
+                return (
+                  <button
+                    key={`${pos}-${idx}`}
+                    type="button"
+                    className={`btn btn-sm ${isSel ? 'btn-active' : ''}`}
+                    onClick={() => matchSite && onSelectSite && onSelectSite(matchSite)}
+                    disabled={!matchSite}
+                    title={
+                      matchSite
+                        ? `Inspect qPTM regulation for ${matchSite.residue}${pos}`
+                        : `Residue ${pos} not in Ochoa site list`
+                    }
+                  >
+                    <span className="mono">
+                      {rs.residue || matchSite?.residue || 'p'}
+                      {pos}
+                    </span>
+                    {rs.event_count || rs.condition_count || rs.count ? (
+                      <span className="text-subtle">
+                        ({rs.event_count || rs.condition_count || rs.count})
                       </span>
-                      {rs.event_count || rs.condition_count || rs.count ? (
-                        <span className="text-subtle">
-                          ({rs.event_count || rs.condition_count || rs.count})
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
+                    ) : null}
+                  </button>
+                );
+              })}
+              {proteinRegSites.length > 18 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setShowAllQptmPills((v) => !v)}
+                >
+                  {showAllQptmPills
+                    ? 'Show fewer'
+                    : `Show all ${proteinRegSites.length} sites`}
+                </button>
+              )}
             </div>
           )}
         </div>
       </div>
+
+      {/* Inline Candidate Upstream Kinases Bridge Strip */}
+      {selectedSite && (
+        <div className="kinase-bridge-strip">
+          <div className="flex-between flex-wrap" style={{ gap: 10 }}>
+            <div className="flex-row flex-wrap" style={{ gap: 8 }}>
+              <span className="text-xs" style={{ fontWeight: 700, color: 'var(--ink-primary)' }}>
+                <Sparkles
+                  size={13}
+                  style={{ color: 'var(--accent-primary)', verticalAlign: '-2px', marginRight: 4 }}
+                />
+                Candidate Upstream Kinases for{' '}
+                <span className="mono" style={{ color: 'var(--accent-primary)' }}>
+                  {selectedSite.residue}
+                  {selectedSite.position}
+                </span>
+                :
+              </span>
+
+              {curatedKinases.slice(0, 4).map((k, idx) => (
+                <Link
+                  key={`cur-${k.enzyme_uniprot}-${idx}`}
+                  to={
+                    k.enzyme_uniprot
+                      ? `/protein/${encodeURIComponent(k.enzyme_uniprot)}?tab=kinases&mode=downstream`
+                      : '#'
+                  }
+                  className="tag tag-teal"
+                  style={{ textDecoration: 'none' }}
+                  title="Curated experimental upstream kinase"
+                >
+                  {k.enzyme_gene || k.enzyme_uniprot}
+                </Link>
+              ))}
+
+              {afkPred && afkPred.kinases?.length > 0 && (
+                <>
+                  <span
+                    className="tag mono"
+                    style={{
+                      background: afkTierMeta.bg,
+                      borderColor: afkTierMeta.border,
+                      color: afkTierMeta.color,
+                    }}
+                    title="AlphaFold Kinome ETD@10 confidence"
+                  >
+                    AFK ETD@10 {afkPred.etd10.toFixed(2)}
+                  </span>
+                  {afkPred.kinases.slice(0, 5).map((k, idx) => (
+                    <Link
+                      key={`afk-${k.kinase_accession}-${idx}`}
+                      to={`/protein/${encodeURIComponent(
+                        k.kinase_accession
+                      )}?tab=kinases&mode=downstream`}
+                      className="btn btn-sm"
+                      style={{ padding: '2px 7px', fontSize: '0.73rem', gap: 4 }}
+                      title={`AlphaFold Kinome predicted kinase — P(k,s) = ${Number(
+                        k.score || 0
+                      ).toFixed(2)}`}
+                    >
+                      <span
+                        className="legend-dot"
+                        style={{
+                          width: 6,
+                          height: 6,
+                          background: kinaseGroupColor(k.kinase_group),
+                          borderRadius: 2,
+                        }}
+                      />
+                      {k.kinase_name || k.kinase_accession}
+                      <span className="mono text-subtle">{Number(k.score || 0).toFixed(2)}</span>
+                    </Link>
+                  ))}
+                </>
+              )}
+
+              {curatedKinases.length === 0 && !afkPred && (
+                <span className="text-xs text-subtle">
+                  {selectedSite.residue === 'Y'
+                    ? 'pY site (no curated kinases; AlphaFold Kinome covers S/T only)'
+                    : 'No curated or AlphaFold Kinome predictions for this site'}
+                </span>
+              )}
+            </div>
+
+            {onSelectTab && (
+              <button
+                type="button"
+                className="dossier-card-link"
+                onClick={() => onSelectTab('kinases', { mode: 'upstream' })}
+              >
+                Kinase Signaling <ArrowRight size={11} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Site-level Waterfall Bar Plot + Conditions Table */}
       <div className="panel">
@@ -231,11 +366,15 @@ export default function RegulationTab({
             <div className="panel-title">
               Condition Regulation Waterfall —{' '}
               <span className="mono" style={{ color: 'var(--accent-primary)' }}>
-                {selectedSite ? `${selectedSite.residue}${selectedSite.position}` : 'No site selected'}
+                {selectedSite
+                  ? `${selectedSite.residue}${selectedSite.position}`
+                  : 'No site selected'}
               </span>
             </div>
             <div className="panel-subtitle">
-              Quantitative <span className="mono">log2(Fold Change)</span> sorted from strongest upregulation (teal) to strongest downregulation (vermilion)
+              Quantitative <span className="mono">log2(Fold Change)</span> sorted from strongest
+              upregulation (teal) to strongest downregulation (vermilion), with total proteome{' '}
+              <span className="mono">log2FC</span> when reported
             </div>
           </div>
           <input
@@ -252,7 +391,10 @@ export default function RegulationTab({
           {siteLoading && (
             <div className="state-box">
               <span className="spinner" />
-              <div className="mt-1">Querying qPTM 3.0 for {selectedSite?.residue}{selectedSite?.position}…</div>
+              <div className="mt-1">
+                Querying qPTM 3.0 for {selectedSite?.residue}
+                {selectedSite?.position}…
+              </div>
             </div>
           )}
 
@@ -261,7 +403,8 @@ export default function RegulationTab({
           {!siteLoading && !siteError && waterfallBars.length === 0 && (
             <div className="state-box">
               <div className="state-box-title">No Quantitative qPTM Events Found</div>
-              No condition-specific regulation records matched this site or filter. Try selecting another phosphosite above.
+              No condition-specific regulation records matched this site or filter. Try selecting
+              another phosphosite above.
             </div>
           )}
 
@@ -291,7 +434,6 @@ export default function RegulationTab({
 
                     return (
                       <>
-                        {/* Y gridlines */}
                         {[-maxAbs, -maxAbs / 2, 0, maxAbs / 2, maxAbs].map((val, i) => {
                           const y = zeroY - (val / maxAbs) * (ph / 2);
                           return (
@@ -334,6 +476,12 @@ export default function RegulationTab({
                           const h = (Math.abs(b.log2_ratio) / maxAbs) * (ph / 2);
                           const isUp = b.log2_ratio >= 0;
                           const y = isUp ? zeroY - h : zeroY;
+                          const protStr =
+                            b.proteome_log2_ratio !== null
+                              ? `, proteome log2FC = ${
+                                  b.proteome_log2_ratio >= 0 ? '+' : ''
+                                }${b.proteome_log2_ratio.toFixed(2)}`
+                              : '';
                           return (
                             <rect
                               key={b.id}
@@ -345,7 +493,11 @@ export default function RegulationTab({
                               fill={isUp ? '#0F766E' : '#B91C1C'}
                               opacity={0.86}
                             >
-                              <title>{`${b.detail_condition || b.condition} (${b.sample || 'N/A'}): log2FC = ${b.log2_ratio.toFixed(2)}, p = ${formatSci(b.p_value)}`}</title>
+                              <title>{`${b.detail_condition || b.condition} (${
+                                b.sample || 'N/A'
+                              }): phospho log2FC = ${b.log2_ratio.toFixed(2)}${protStr}, p = ${formatSci(
+                                b.p_value
+                              )}`}</title>
                             </rect>
                           );
                         })}
@@ -357,7 +509,8 @@ export default function RegulationTab({
                           fontSize="10"
                           fill="#64748B"
                         >
-                          {waterfallBars.length} of {filteredEvents.length} Quantified Experimental Conditions (hover bars for details)
+                          {waterfallBars.length} of {filteredEvents.length} Quantified Experimental
+                          Conditions (hover bars for phospho + proteome log2FC)
                         </text>
                       </>
                     );
@@ -372,7 +525,8 @@ export default function RegulationTab({
                       <th>Condition / Perturbation</th>
                       <th>Type</th>
                       <th>Sample / Context</th>
-                      <th>log2 Ratio</th>
+                      <th>Phospho log2FC</th>
+                      <th>Proteome log2FC</th>
                       <th>p-value</th>
                       <th>PubMed</th>
                     </tr>
@@ -382,7 +536,7 @@ export default function RegulationTab({
                       const isUp = e.log2_ratio >= 0;
                       return (
                         <tr key={e.id}>
-                          <td style={{ maxWidth: 320 }}>
+                          <td style={{ maxWidth: 300 }}>
                             <div style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>
                               {e.condition}
                             </div>
@@ -408,11 +562,20 @@ export default function RegulationTab({
                             {isUp ? '+' : ''}
                             {e.log2_ratio.toFixed(2)}
                           </td>
+                          <td className="mono text-xs text-muted">
+                            {e.proteome_log2_ratio !== null
+                              ? `${e.proteome_log2_ratio >= 0 ? '+' : ''}${e.proteome_log2_ratio.toFixed(
+                                  2
+                                )}`
+                              : '—'}
+                          </td>
                           <td className="mono">{formatSci(e.p_value)}</td>
                           <td>
                             {e.pmid ? (
                               <a
-                                href={`https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(e.pmid)}/`}
+                                href={`https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(
+                                  e.pmid
+                                )}/`}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="mono text-xs"
@@ -434,20 +597,65 @@ export default function RegulationTab({
         </div>
       </div>
 
-      {/* Local PTMsigDB Directional Signatures */}
+      {/* Local PTMsigDB Directional Signatures (explicit This Site vs All Protein separation) */}
       <div className="panel">
         <div className="panel-header">
           <div>
             <div className="panel-title">
-              PTMsigDB Directional Signatures ({siteSignatures.length})
+              PTMsigDB Directional Signatures ({displayedSignatures.length})
             </div>
             <div className="panel-subtitle">
-              Curated perturbation, kinase, pathway, and disease phosphorylation signatures (PTMsigDB v1.9.1)
+              Curated perturbation, kinase, pathway, and disease phosphorylation signatures
+              (PTMsigDB v1.9.1) — <span className="mono">KINASE-*</span> entries link to kinase
+              substrate profiles
             </div>
           </div>
+
+          <div className="segmented-control" role="group" aria-label="PTMsigDB signature scope">
+            <button
+              type="button"
+              className={`segmented-btn ${sigScope === 'site' ? 'active' : ''}`}
+              onClick={() => setSigScope('site')}
+            >
+              This Site ({selectedSite ? `${selectedSite.residue}${selectedSite.position}` : '—'})
+              <span className="segmented-count">{exactSiteSignatures.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`segmented-btn ${sigScope === 'protein' ? 'active' : ''}`}
+              onClick={() => setSigScope('protein')}
+            >
+              All Protein
+              <span className="segmented-count">{signatures.length}</span>
+            </button>
+          </div>
         </div>
-        {siteSignatures.length === 0 ? (
-          <div className="state-box">No PTMsigDB signatures curated for this protein.</div>
+
+        {displayedSignatures.length === 0 ? (
+          <div className="state-box">
+            {sigScope === 'site' && selectedSite ? (
+              <>
+                No PTMsigDB signatures curated specifically for{' '}
+                <strong className="mono">
+                  {selectedSite.residue}
+                  {selectedSite.position}
+                </strong>
+                .
+                {signatures.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ marginLeft: 10 }}
+                    onClick={() => setSigScope('protein')}
+                  >
+                    View all {signatures.length} protein signatures
+                  </button>
+                )}
+              </>
+            ) : (
+              'No PTMsigDB signatures curated for this protein.'
+            )}
+          </div>
         ) : (
           <div className="data-table-wrap">
             <table className="data-table">
@@ -460,23 +668,59 @@ export default function RegulationTab({
                 </tr>
               </thead>
               <tbody>
-                {siteSignatures.slice(0, 80).map((sig, idx) => (
-                  <tr key={sig.id || `${sig.signature_name}-${idx}`}>
-                    <td className="mono" style={{ fontWeight: 600 }}>
-                      {sig.residue}
-                      {sig.position}
-                    </td>
-                    <td className="mono text-xs">{sig.signature_name}</td>
-                    <td>
-                      <span className="tag">{sig.category}</span>
-                    </td>
-                    <td>
-                      <span className={`tag ${sig.direction === 'up' ? 'tag-teal' : 'tag-red'}`}>
-                        {sig.direction === 'up' ? '↑ Up' : '↓ Down'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {displayedSignatures.slice(0, 80).map((sig, idx) => {
+                  const kinaseGene = extractKinaseFromSignature(sig.signature_name);
+                  const matchedSite = siteByPos.get(Number(sig.position));
+                  return (
+                    <tr key={sig.id || `${sig.signature_name}-${idx}`}>
+                      <td className="mono" style={{ fontWeight: 600 }}>
+                        {matchedSite ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm mono"
+                            style={{
+                              padding: '1px 4px',
+                              fontWeight: 700,
+                              color: 'var(--accent-primary)',
+                            }}
+                            onClick={() => onSelectSite?.(matchedSite)}
+                          >
+                            {sig.residue}
+                            {sig.position}
+                          </button>
+                        ) : (
+                          <span>
+                            {sig.residue}
+                            {sig.position}
+                          </span>
+                        )}
+                      </td>
+                      <td className="mono text-xs">
+                        {kinaseGene ? (
+                          <Link
+                            to={`/protein/${encodeURIComponent(
+                              kinaseGene
+                            )}?tab=kinases&mode=downstream`}
+                            style={{ fontWeight: 600 }}
+                            title={`Open ${kinaseGene} downstream substrates`}
+                          >
+                            {sig.signature_name}
+                          </Link>
+                        ) : (
+                          sig.signature_name
+                        )}
+                      </td>
+                      <td>
+                        <span className="tag">{sig.category}</span>
+                      </td>
+                      <td>
+                        <span className={`tag ${sig.direction === 'up' ? 'tag-teal' : 'tag-red'}`}>
+                          {sig.direction === 'up' ? '↑ Up' : '↓ Down'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

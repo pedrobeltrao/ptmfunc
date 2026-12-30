@@ -74,7 +74,11 @@ export default function SearchBox({
       navigate(`/protein/${encodeURIComponent(s.uniprot)}?site=${s.position}`);
     } else {
       const p = item.data;
-      navigate(`/protein/${encodeURIComponent(p.uniprot)}`);
+      if ((p.site_count ?? 0) === 0 && (p.known_substrate_count ?? 0) > 0) {
+        navigate(`/protein/${encodeURIComponent(p.uniprot)}?tab=kinases&mode=downstream`);
+      } else {
+        navigate(`/protein/${encodeURIComponent(p.uniprot)}`);
+      }
     }
     if (variant === 'compact') {
       setQuery('');
@@ -231,6 +235,12 @@ export default function SearchBox({
                       <div className="search-item-name">{p.protein_name || p.entry_name}</div>
                     </div>
                     <div className="search-item-meta">
+                      {p.known_substrate_count > 0 && (
+                        <span className="tag tag-amber">
+                          Kinase · {p.known_substrate_count}{' '}
+                          {p.known_substrate_count === 1 ? 'substrate' : 'substrates'}
+                        </span>
+                      )}
                       <span className="mono">{p.site_count ?? 0} sites</span>
                       {p.max_functional_score !== null && p.max_functional_score !== undefined && (
                         <span

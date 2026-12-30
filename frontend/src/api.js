@@ -10,8 +10,16 @@ const RAW_BASE = import.meta.env.BASE_URL || './';
 const DATA_BASE = `${RAW_BASE.endsWith('/') ? RAW_BASE : `${RAW_BASE}/`}data`;
 
 const SITE_QUERY_RES_RE =
-  /^([A-Za-z0-9][A-Za-z0-9-]{1,20})[_\s:.-]+([STYsty])(\d+)(?:_[A-Za-z]+)?$/;
+  /^([A-Za-z0-9][A-Za-z0-9-]{1,20})[_\s:.-]+[pP]?([STYsty])(\d+)(?:_[A-Za-z0-9]+)?$/;
 const SITE_QUERY_POS_RE = /^([A-Za-z0-9][A-Za-z0-9-]{1,20})[_\s:.-]+(\d+)$/;
+const SITE_TOKEN_RES_RE = /^[pP]?([STYsty])(\d+)(?:_[A-Za-z0-9]+)?$/;
+const UNIPROT_ISOFORM_RE =
+  /^([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})-\d+$/i;
+
+function stripIsoform(token) {
+  const m = UNIPROT_ISOFORM_RE.exec(token);
+  return m ? m[1].toUpperCase() : token.toUpperCase();
+}
 
 /* -------------------------------------------------------------------------- */
 /* Pure-JS MD5 (RFC 1321, UTF-8) for deterministic 2-hex-char protein buckets */
@@ -121,6 +129,7 @@ async function fetchStaticJson(relPath) {
 
 let statsPromise = null;
 let searchIndexPromise = null;
+let searchIndexCache = null;
 let exploreIndexPromise = null;
 const bucketCache = new Map();
 const alphaFoldMetaCache = new Map();
@@ -142,6 +151,7 @@ function loadSearchIndex() {
         const fields = raw.fields || [];
         const rows = raw.rows || [];
         const idx = Object.fromEntries(fields.map((f, i) => [f, i]));
+        const iKnownSub = idx.known_substrate_count !== undefined ? idx.known_substrate_count : 10;
 
         const all = [];
         const byUniprot = new Map();
@@ -160,6 +170,7 @@ function loadSearchIndex() {
           const cellFuncSiteCount = r[idx.cell_func_site_count] ?? 0;
           const ppiRegCount = r[idx.ppi_reg_count] ?? 0;
           const variantNearSiteCount = r[idx.variant_near_site_count] ?? 0;
+          const knownSubstrateCount = r[iKnownSub] ?? 0;
 
           const uniprotUp = String(uniprot).toUpperCase();
           const geneUp = String(geneName).toUpperCase();
@@ -178,6 +189,7 @@ function loadSearchIndex() {
             cell_func_site_count: cellFuncSiteCount,
             ppi_reg_count: ppiRegCount,
             variant_near_site_count: variantNearSiteCount,
+            known_substrate_count: knownSubstrateCount,
             _u: uniprotUp,
             _g: geneUp,
             _syn: synUp,
@@ -197,7 +209,9 @@ function loadSearchIndex() {
           }
         }
 
-        return { all, byUniprot, byGene, byGeneAll };
+        const resolved = { all, byUniprot, byGene, byGeneAll };
+        searchIndexCache = resolved;
+        return resolved;
       })
       .catch((err) => {
         searchIndexPromise = null;
@@ -279,6 +293,7 @@ function stripSearchMeta(p) {
     cell_func_site_count: p.cell_func_site_count,
     ppi_reg_count: p.ppi_reg_count,
     variant_near_site_count: p.variant_near_site_count,
+    known_substrate_count: p.known_substrate_count ?? 0,
   };
 }
 
@@ -301,6 +316,7 @@ function synthesizeEmptyProtein(stub) {
       cell_func_site_count: 0,
       ppi_reg_count: 0,
       variant_near_site_count: 0,
+      known_substrate_count: stub.known_substrate_count ?? 0,
     },
     sites: [],
     cellular_functions: [],
@@ -308,6 +324,7 @@ function synthesizeEmptyProtein(stub) {
     partner_in_ppi: [],
     variants: [],
     kinases: [],
+    known_substrates: [],
     signatures: [],
   };
 }
@@ -340,6 +357,7 @@ function filterAndSortExploreRows(index, params = {}) {
   const hotspotOnly = Boolean(params.hotspot_only);
   const interfaceOnly = Boolean(params.interface_only);
   const hasVariant = Boolean(params.has_variant);
+  const hasKinase = Boolean(params.has_kinase);
   const pspOnly = Boolean(params.psp_only);
 
   const iSiteKey = idx.site_key;
@@ -356,6 +374,7 @@ function filterAndSortExploreRows(index, params = {}) {
   const iHcFuncs = idx.hc_cell_funcs;
   const iAllFuncs = idx.all_cell_funcs;
   const iPpiCount = idx.ppi_reg_count;
+  const iKinaseCount = idx.kinase_count;
   const iVarCount = idx.nearby_pathogenic_variants;
   const iPpiDir = idx.ppi_dir_flags;
 
@@ -413,6 +432,7 @@ function filterAndSortExploreRows(index, params = {}) {
     if (hotspotOnly && !r[iHotspot]) continue;
     if (interfaceOnly && !r[iInterface]) continue;
     if (hasVariant && !(r[iVarCount] > 0)) continue;
+    if (hasKinase && !(r[iKinaseCount] > 0)) continue;
     if (pspOnly && !r[iPsp]) continue;
 
     filtered.push(r);
@@ -482,6 +502,30 @@ function emptyEbiResult(acc) {
 /* -------------------------------------------------------------------------- */
 
 export const api = {
+  preloadSearchIndex: () => loadSearchIndex(),
+
+  getGeneSymbol: (uniprot) => {
+    if (!searchIndexCache || !uniprot) return null;
+    const key = stripIsoform(String(uniprot).trim());
+    const rec = searchIndexCache.byUniprot.get(key);
+    return rec?.gene_name || null;
+  },
+
+  resolveGeneSymbols: async (uniprots = []) => {
+    const index = await loadSearchIndex();
+    const resolved = {};
+    for (const u of uniprots) {
+      const raw = String(u || '').trim().toUpperCase();
+      if (!raw) continue;
+      const key = stripIsoform(raw);
+      const rec = index.byUniprot.get(raw) || index.byUniprot.get(key);
+      if (rec?.gene_name) {
+        resolved[raw] = rec.gene_name;
+      }
+    }
+    return resolved;
+  },
+
   getStats: () => {
     if (!statsPromise) {
       statsPromise = fetchStaticJson('stats.json').catch((err) => {
@@ -500,23 +544,24 @@ export const api = {
     let proteinQuery = rawQ;
     const sites = [];
 
-    // 1) Detect site query (e.g. "TP53 S15", "P04637_S15", "TP53 15")
+    // 1) Detect site query (e.g. "TP53 S15", "TP53 pS15", "P04637_S15", "P04637-1_S15", "TP53 15")
     const mRes = SITE_QUERY_RES_RE.exec(rawQ);
     const mPos = mRes ? null : SITE_QUERY_POS_RE.exec(rawQ);
     if (mRes || mPos) {
-      const protTok = (mRes ? mRes[1] : mPos[1]).toUpperCase();
+      const rawProtTok = (mRes ? mRes[1] : mPos[1]).toUpperCase();
+      const protTok = stripIsoform(rawProtTok);
       const resTok = mRes ? mRes[2].toUpperCase() : null;
       const posInt = parseInt(mRes ? mRes[3] : mPos[2], 10);
       proteinQuery = protTok;
 
       const matchedAccs = [];
       const seenAcc = new Set();
-      const byU = index.byUniprot.get(protTok);
+      const byU = index.byUniprot.get(rawProtTok) || index.byUniprot.get(protTok);
       if (byU) {
         matchedAccs.push(byU.uniprot);
         seenAcc.add(byU.uniprot);
       }
-      const byG = index.byGeneAll.get(protTok) || [];
+      const byG = index.byGeneAll.get(rawProtTok) || index.byGeneAll.get(protTok) || [];
       for (let i = 0; i < byG.length && matchedAccs.length < 5; i += 1) {
         if (!seenAcc.has(byG[i].uniprot)) {
           matchedAccs.push(byG[i].uniprot);
@@ -749,6 +794,61 @@ export const api = {
       }
     }
 
+    const parseBatchEntry = (raw) => {
+      let queryCore = raw;
+      let userLog2fc = null;
+
+      // Multi-column TSV or CSV line
+      let cols = null;
+      if (raw.includes('\t')) {
+        cols = raw.split('\t').map((c) => c.trim()).filter((c) => c.length > 0);
+      } else if (raw.includes(',')) {
+        cols = raw.split(',').map((c) => c.trim()).filter((c) => c.length > 0);
+      }
+
+      if (cols && cols.length >= 2) {
+        const c0 = cols[0];
+        const c1 = cols[1];
+        const c0IsSite = SITE_QUERY_RES_RE.test(c0) || SITE_QUERY_POS_RE.test(c0);
+        const c1IsSiteTok = SITE_TOKEN_RES_RE.test(c1) || /^\d+$/.test(c1);
+
+        if (c0IsSite) {
+          queryCore = c0;
+          const fc = toFloat(c1);
+          if (fc !== null) userLog2fc = fc;
+        } else if (c1IsSiteTok) {
+          queryCore = `${c0} ${c1}`;
+          if (cols.length >= 3) {
+            const fc = toFloat(cols[2]);
+            if (fc !== null) userLog2fc = fc;
+          }
+        } else {
+          queryCore = c0;
+          const fc = toFloat(c1);
+          if (fc !== null) userLog2fc = fc;
+        }
+      } else {
+        // Whitespace-separated line with optional trailing numeric log2FC
+        const parts = raw.split(/\s+/).filter(Boolean);
+        if (parts.length >= 3) {
+          const fc = toFloat(parts[2]);
+          if (fc !== null && (SITE_TOKEN_RES_RE.test(parts[1]) || /^\d+$/.test(parts[1]))) {
+            queryCore = `${parts[0]} ${parts[1]}`;
+            userLog2fc = fc;
+          }
+        } else if (parts.length === 2) {
+          const p0IsSite = SITE_QUERY_RES_RE.test(parts[0]) || SITE_QUERY_POS_RE.test(parts[0]);
+          const fc = toFloat(parts[1]);
+          if (p0IsSite && fc !== null) {
+            queryCore = parts[0];
+            userLog2fc = fc;
+          }
+        }
+      }
+
+      return { queryCore, userLog2fc };
+    };
+
     const [searchIdx, exploreIdx] = await Promise.all([loadSearchIndex(), loadExploreIndex()]);
     const { fields, idx, bySiteKey, bySiteId, byUniprot } = exploreIdx;
     const iPos = idx.position;
@@ -758,22 +858,28 @@ export const api = {
     const unmatched = [];
 
     for (const q of cleaned) {
-      const qUp = q.toUpperCase();
+      const { queryCore, userLog2fc } = parseBatchEntry(q);
+      const qUp = queryCore.toUpperCase();
       let matchedRows = [];
 
       // 1) Direct site_key or site_id match
-      const direct = bySiteKey.get(qUp) || bySiteId.get(q);
+      const direct = bySiteKey.get(qUp) || bySiteId.get(queryCore);
       if (direct) {
         matchedRows = [direct];
       } else {
-        // 2) Site query (e.g. "TP53 S15", "P04637_S392", "TP53 15")
-        const mRes = SITE_QUERY_RES_RE.exec(q);
-        const mPos = mRes ? null : SITE_QUERY_POS_RE.exec(q);
+        // 2) Site query (e.g. "TP53 S15", "TP53 pS15", "P04637_pS15", "TP53_S15_M1", "P04637-1_S15")
+        const mRes = SITE_QUERY_RES_RE.exec(queryCore);
+        const mPos = mRes ? null : SITE_QUERY_POS_RE.exec(queryCore);
         if (mRes || mPos) {
-          const protTok = (mRes ? mRes[1] : mPos[1]).toUpperCase();
+          const rawProtTok = (mRes ? mRes[1] : mPos[1]).toUpperCase();
+          const protTok = stripIsoform(rawProtTok);
           const resTok = mRes ? mRes[2].toUpperCase() : null;
           const posInt = parseInt(mRes ? mRes[3] : mPos[2], 10);
-          const stub = searchIdx.byUniprot.get(protTok) || searchIdx.byGene.get(protTok);
+          const stub =
+            searchIdx.byUniprot.get(rawProtTok) ||
+            searchIdx.byGene.get(rawProtTok) ||
+            searchIdx.byUniprot.get(protTok) ||
+            searchIdx.byGene.get(protTok);
           const acc = stub ? stub.uniprot.toUpperCase() : protTok;
           const protRows = byUniprot.get(acc) || [];
           matchedRows = protRows.filter(
@@ -782,9 +888,14 @@ export const api = {
               (!resTok || String(r[iRes] || '').toUpperCase() === resTok)
           );
         } else {
-          // 3) Bare protein lookup (UniProt or gene symbol)
-          const stub = searchIdx.byUniprot.get(qUp) || searchIdx.byGene.get(qUp);
-          const acc = stub ? stub.uniprot.toUpperCase() : qUp;
+          // 3) Bare protein lookup (UniProt with optional isoform or gene symbol)
+          const protTok = stripIsoform(qUp);
+          const stub =
+            searchIdx.byUniprot.get(qUp) ||
+            searchIdx.byGene.get(qUp) ||
+            searchIdx.byUniprot.get(protTok) ||
+            searchIdx.byGene.get(protTok);
+          const acc = stub ? stub.uniprot.toUpperCase() : protTok;
           matchedRows = byUniprot.get(acc) || [];
         }
       }
@@ -793,6 +904,12 @@ export const api = {
         for (const r of matchedRows) {
           const obj = exploreRowToObject(r, fields);
           obj.query = q;
+          obj.user_log2fc = userLog2fc;
+          obj.kinase_count = obj.kinase_count ?? 0;
+          obj.is_known_psp = obj.is_known_psp ?? 0;
+          obj.is_hotspot = obj.is_hotspot ?? 0;
+          obj.is_interface = obj.is_interface ?? 0;
+          obj.ppi_dir_flags = obj.ppi_dir_flags ?? 0;
           results.push(obj);
         }
       } else {
@@ -800,10 +917,32 @@ export const api = {
       }
     }
 
+    // Default-sort by functional_score DESC NULLS LAST
+    results.sort((a, b) => {
+      const av = a.functional_score;
+      const bv = b.functional_score;
+      const aNull = av === null || av === undefined || Number.isNaN(Number(av));
+      const bNull = bv === null || bv === undefined || Number.isNaN(Number(bv));
+      if (aNull && bNull) {
+        const ua = String(a.uniprot || '');
+        const ub = String(b.uniprot || '');
+        if (ua !== ub) return ua < ub ? -1 : 1;
+        return (a.position || 0) - (b.position || 0);
+      }
+      if (aNull) return 1;
+      if (bNull) return -1;
+      if (Number(bv) !== Number(av)) return Number(bv) - Number(av);
+      const ua = String(a.uniprot || '');
+      const ub = String(b.uniprot || '');
+      if (ua !== ub) return ua < ub ? -1 : 1;
+      return (a.position || 0) - (b.position || 0);
+    });
+
     return {
       total_queries: cleaned.length,
       matched_count: results.length,
       unmatched_count: unmatched.length,
+      has_user_log2fc: results.some((r) => r.user_log2fc !== null && r.user_log2fc !== undefined),
       results,
       unmatched,
     };

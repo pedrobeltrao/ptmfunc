@@ -1,30 +1,152 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, Play, Sparkles } from 'lucide-react';
+import { Download, Play, Sparkles, ArrowUpDown, Trash2 } from 'lucide-react';
 import { api, PROCESS_MAP, formatNumber } from '../api';
 import { ScoreBar, PillarMiniBars } from '../components/ScoreBadge';
 
+const STORAGE_INPUT_KEY = 'ptmfunc_batch_input';
+const STORAGE_RESULT_KEY = 'ptmfunc_batch_result';
+
 const EXAMPLE_QUERIES = [
-  'TP53 S15',
-  'SMARCC2 S283',
-  'KHSRP T143',
-  'TUBB2B S172',
-  'CTNNB1 S45',
-  'P04637_S392',
+  'TP53\tpS15\t2.45',
+  'SMARCC2\tS283\t1.82',
+  'KHSRP_T143_M1\t-1.64',
+  'TUBB2B\tS172\t-2.10',
+  'CTNNB1\tS45\t0.95',
+  'P04637-1_S392\t1.40',
 ].join('\n');
 
+const HEADER_TOKENS = new Set([
+  'gene',
+  'gene_name',
+  'protein',
+  'uniprot',
+  'accession',
+  'site',
+  'site_id',
+  'site_key',
+  'phosphosite',
+  'id',
+]);
+
+const SITE_COL_RE = /^[pP]?[STYsty]\d+(?:_[A-Za-z0-9]+)?$/;
+const NUM_COL_RE = /^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+function splitBatchInput(raw) {
+  const lines = String(raw || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const queries = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+
+    // Skip obvious TSV/CSV header on the first line
+    if (i === 0 && (line.includes('\t') || line.includes(','))) {
+      const cols = line.split(line.includes('\t') ? '\t' : ',').map((c) => c.trim());
+      if (
+        cols.length >= 2 &&
+        HEADER_TOKENS.has(cols[0].toLowerCase()) &&
+        !SITE_COL_RE.test(cols[1]) &&
+        !NUM_COL_RE.test(cols[1])
+      ) {
+        continue;
+      }
+    }
+
+    // Tab-separated line: always keep intact as one multi-column record
+    if (line.includes('\t')) {
+      queries.push(line);
+      continue;
+    }
+
+    // Comma or semicolon line: distinguish CSV record ("TP53,S15,2.45" or "P04637_S15,-1.8")
+    // from a flat list of multiple queries ("TP53 S15, SMARCC2 S283")
+    if (line.includes(',') || line.includes(';')) {
+      if (line.includes(',') && !line.includes(';')) {
+        const cols = line.split(',').map((c) => c.trim()).filter(Boolean);
+        if (
+          cols.length >= 2 &&
+          cols.length <= 5 &&
+          (SITE_COL_RE.test(cols[1]) || /^\d+$/.test(cols[1]) || NUM_COL_RE.test(cols[1]))
+        ) {
+          queries.push(line);
+          continue;
+        }
+      }
+      const parts = line
+        .split(/[,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      queries.push(...parts);
+      continue;
+    }
+
+    queries.push(line);
+  }
+  return queries;
+}
+
+function readStorageJson(key, fallback) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readStorageString(key, fallback) {
+  try {
+    const val = sessionStorage.getItem(key);
+    return val !== null ? val : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function formatPpiDirArrows(flags) {
+  const f = Number(flags) || 0;
+  const stab = (f & 1) !== 0;
+  const destab = (f & 2) !== 0;
+  if (stab && destab) return { arrows: ' ↑↓', title: 'Stabilizing & destabilizing PPIs' };
+  if (stab) return { arrows: ' ↑', title: 'Stabilizing PPI regulation (β > 0)' };
+  if (destab) return { arrows: ' ↓', title: 'Destabilizing PPI regulation (β < 0)' };
+  return { arrows: '', title: 'View regulated PPIs' };
+}
+
 export default function BatchPage() {
-  const [inputText, setInputText] = useState('');
-  const [result, setResult] = useState(null);
+  const [inputText, setInputText] = useState(() => readStorageString(STORAGE_INPUT_KEY, ''));
+  const [result, setResult] = useState(() => readStorageJson(STORAGE_RESULT_KEY, null));
+  const [sortBy, setSortBy] = useState('functional_score');
+  const [sortDir, setSortDir] = useState('desc');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(STORAGE_INPUT_KEY, inputText);
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+  }, [inputText]);
+
+  useEffect(() => {
+    try {
+      if (result) {
+        sessionStorage.setItem(STORAGE_RESULT_KEY, JSON.stringify(result));
+      } else {
+        sessionStorage.removeItem(STORAGE_RESULT_KEY);
+      }
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+  }, [result]);
+
   const runBatch = async (textOverride) => {
     const raw = textOverride !== undefined ? textOverride : inputText;
-    const queries = raw
-      .split(/[\n,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const queries = splitBatchInput(raw);
     if (queries.length === 0) return;
 
     setLoading(true);
@@ -32,6 +154,8 @@ export default function BatchPage() {
     try {
       const data = await api.batchLookup(queries);
       setResult(data);
+      setSortBy('functional_score');
+      setSortDir('desc');
     } catch (err) {
       setError(err.message || 'Batch lookup failed.');
     } finally {
@@ -39,8 +163,95 @@ export default function BatchPage() {
     }
   };
 
+  const clearSession = () => {
+    setInputText('');
+    setResult(null);
+    setError(null);
+  };
+
   const matched = result?.matched || result?.results || result?.sites || [];
   const unmatched = result?.unmatched || [];
+
+  const hasUserLog2fc = useMemo(
+    () => matched.some((m) => m.user_log2fc !== null && m.user_log2fc !== undefined),
+    [matched]
+  );
+
+  const summary = useMemo(() => {
+    let highScoring = 0;
+    let hcCellFunc = 0;
+    let ppiReg = 0;
+    let curatedKinase = 0;
+    let pathVariant = 0;
+
+    for (const s of matched) {
+      if (s.functional_score !== null && s.functional_score !== undefined && Number(s.functional_score) >= 0.5) {
+        highScoring += 1;
+      }
+      if (s.has_hc_cell_func || (s.hc_cell_funcs && String(s.hc_cell_funcs).trim().length > 0)) {
+        hcCellFunc += 1;
+      }
+      if ((s.ppi_reg_count ?? 0) > 0) ppiReg += 1;
+      if ((s.kinase_count ?? 0) > 0) curatedKinase += 1;
+      if ((s.nearby_pathogenic_variants ?? 0) > 0) pathVariant += 1;
+    }
+
+    const totalQueries = result?.total_queries ?? matched.length + unmatched.length;
+    const matchedQueries = Math.max(0, totalQueries - unmatched.length);
+
+    return {
+      matchedSites: matched.length,
+      matchedQueries,
+      totalQueries,
+      highScoring,
+      hcCellFunc,
+      ppiReg,
+      curatedKinase,
+      pathVariant,
+    };
+  }, [matched, unmatched, result]);
+
+  const sortedMatched = useMemo(() => {
+    const arr = [...matched];
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const isStringCol = sortBy === 'gene_name' || sortBy === 'uniprot';
+
+    arr.sort((a, b) => {
+      const av = a[sortBy];
+      const bv = b[sortBy];
+      const aNull = av === null || av === undefined || av === '' || (!isStringCol && Number.isNaN(Number(av)));
+      const bNull = bv === null || bv === undefined || bv === '' || (!isStringCol && Number.isNaN(Number(bv)));
+      if (aNull && bNull) {
+        const ua = String(a.uniprot || '');
+        const ub = String(b.uniprot || '');
+        if (ua !== ub) return ua < ub ? -1 : 1;
+        return (a.position || 0) - (b.position || 0);
+      }
+      if (aNull) return 1;
+      if (bNull) return -1;
+      if (isStringCol) {
+        const cmp = String(av).localeCompare(String(bv));
+        if (cmp !== 0) return cmp * dir;
+      } else {
+        const diff = Number(av) - Number(bv);
+        if (diff !== 0) return diff * dir;
+      }
+      const ua = String(a.uniprot || '');
+      const ub = String(b.uniprot || '');
+      if (ua !== ub) return ua < ub ? -1 : 1;
+      return (a.position || 0) - (b.position || 0);
+    });
+    return arr;
+  }, [matched, sortBy, sortDir]);
+
+  const toggleSort = (col) => {
+    if (sortBy === col) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortBy(col);
+      setSortDir(col === 'gene_name' || col === 'position' ? 'asc' : 'desc');
+    }
+  };
 
   const downloadJson = () => {
     const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
@@ -59,14 +270,20 @@ export default function BatchPage() {
       'uniprot',
       'residue',
       'position',
+      ...(hasUserLog2fc ? ['user_log2fc'] : []),
       'functional_score',
       'w0_mya',
       'spectral_counts',
       'hc_cell_funcs',
       'ppi_reg_count',
+      'ppi_dir_flags',
+      'kinase_count',
+      'is_known_psp',
+      'is_hotspot',
+      'is_interface',
       'nearby_pathogenic_variants',
     ];
-    const rows = matched.map((m) =>
+    const rows = sortedMatched.map((m) =>
       headers
         .map((h) => {
           const val = m[h] ?? '';
@@ -90,13 +307,14 @@ export default function BatchPage() {
       <section className="page-header-band">
         <div className="container">
           <h1 className="serif-heading" style={{ fontSize: '1.8rem' }}>
-            Batch Phosphosite Lookup
+            Batch Phosphosite Triage &amp; Lookup
           </h1>
-          <p className="text-muted mt-1" style={{ maxWidth: 720 }}>
-            Paste a list of gene symbols, UniProt accessions, or site identifiers (e.g.{' '}
-            <span className="mono">TP53 S15</span>, <span className="mono">P04637_S392</span>,{' '}
-            <span className="mono">TUBB2B S172</span>) to prioritize and export their functional
-            annotations in one query.
+          <p className="text-muted mt-1" style={{ maxWidth: 780 }}>
+            Paste a phosphoproteomics hit list in standard MS formats (e.g.{' '}
+            <span className="mono">TP53 pS15</span>, <span className="mono">KHSRP_T143_M1</span>,{' '}
+            <span className="mono">P04637-1_S392</span>, or TSV/CSV with an optional{' '}
+            <span className="mono">log2FC</span> column) to rank and triage functional
+            phosphorylation sites.
           </p>
         </div>
       </section>
@@ -104,17 +322,24 @@ export default function BatchPage() {
       <div className="container" style={{ paddingBottom: 40 }}>
         <div className="panel mb-3">
           <div className="panel-header">
-            <div className="panel-title">Input Queries (one per line or comma-separated)</div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setInputText(EXAMPLE_QUERIES);
-                runBatch(EXAMPLE_QUERIES);
-              }}
-            >
-              <Sparkles size={13} /> Load Benchmark Example
-            </button>
+            <div className="panel-title">Input Queries (one per line, TSV/CSV, or comma-separated)</div>
+            <div className="flex-row">
+              {(inputText || result) && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={clearSession}>
+                  <Trash2 size={13} /> Clear
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setInputText(EXAMPLE_QUERIES);
+                  runBatch(EXAMPLE_QUERIES);
+                }}
+              >
+                <Sparkles size={13} /> Load MS Benchmark Example
+              </button>
+            </div>
           </div>
           <div className="panel-body">
             <textarea
@@ -123,11 +348,16 @@ export default function BatchPage() {
               style={{ width: '100%' }}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder={'TP53 S15\nSMARCC2 S283\nKHSRP T143\nTUBB2B S172\nCTNNB1 S45\nP04637_S392'}
+              placeholder={
+                'TP53\tpS15\t2.45\nKHSRP_T143_M1\t-1.64\nP04637-1_S392\nSMARCC2 S283\nTUBB2B S172'
+              }
             />
-            <div className="flex-between mt-2">
+            <div className="flex-between mt-2" style={{ flexWrap: 'wrap', gap: 10 }}>
               <span className="text-xs text-subtle">
-                Supports UniProt_RESPOS, GENE RESPOS, or bare Gene/UniProt identifiers.
+                Supports <span className="mono">TP53 pS15</span>, MaxQuant{' '}
+                <span className="mono">KHSRP_T143_M1</span>, UniProt isoforms{' '}
+                <span className="mono">P04637-1_S15</span>, bare Gene/UniProt, or TSV/CSV with{' '}
+                <span className="mono">log2FC</span>.
               </span>
               <button
                 type="button"
@@ -148,8 +378,8 @@ export default function BatchPage() {
             <div className="panel-header">
               <div>
                 <div className="panel-title">
-                  Ranked Batch Results ({matched.length} matched
-                  {unmatched.length > 0 ? `, ${unmatched.length} unmatched` : ''})
+                  Ranked Batch Results ({formatNumber(matched.length)} matched
+                  {unmatched.length > 0 ? `, ${formatNumber(unmatched.length)} unmatched` : ''})
                 </div>
                 {unmatched.length > 0 && (
                   <div className="panel-subtitle">
@@ -177,6 +407,38 @@ export default function BatchPage() {
               </div>
             </div>
 
+            {/* Compact Batch Summary Strip */}
+            <div className="batch-summary-strip">
+              <div className="batch-summary-item">
+                <div className="batch-summary-val">
+                  {formatNumber(summary.matchedQueries)} / {formatNumber(summary.totalQueries)}
+                </div>
+                <div className="batch-summary-lbl">
+                  Matched Queries ({formatNumber(summary.matchedSites)} sites)
+                </div>
+              </div>
+              <div className="batch-summary-item">
+                <div className="batch-summary-val">{formatNumber(summary.highScoring)}</div>
+                <div className="batch-summary-lbl">High-Scoring (≥ 0.5)</div>
+              </div>
+              <div className="batch-summary-item">
+                <div className="batch-summary-val">{formatNumber(summary.hcCellFunc)}</div>
+                <div className="batch-summary-lbl">High-Conf Cell Func</div>
+              </div>
+              <div className="batch-summary-item">
+                <div className="batch-summary-val">{formatNumber(summary.ppiReg)}</div>
+                <div className="batch-summary-lbl">PPI-Regulating</div>
+              </div>
+              <div className="batch-summary-item">
+                <div className="batch-summary-val">{formatNumber(summary.curatedKinase)}</div>
+                <div className="batch-summary-lbl">Curated Kinase</div>
+              </div>
+              <div className="batch-summary-item">
+                <div className="batch-summary-val">{formatNumber(summary.pathVariant)}</div>
+                <div className="batch-summary-lbl">Pathogenic Variant</div>
+              </div>
+            </div>
+
             {matched.length === 0 ? (
               <div className="state-box">No matching sites found for the submitted identifiers.</div>
             ) : (
@@ -184,42 +446,91 @@ export default function BatchPage() {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Protein</th>
-                      <th>Site</th>
-                      <th>Functional Score</th>
+                      <th className="sortable" onClick={() => toggleSort('gene_name')}>
+                        Protein <ArrowUpDown size={11} />
+                      </th>
+                      <th className="sortable" onClick={() => toggleSort('position')}>
+                        Site <ArrowUpDown size={11} />
+                      </th>
+                      {hasUserLog2fc && (
+                        <th className="sortable" onClick={() => toggleSort('user_log2fc')}>
+                          User log2FC <ArrowUpDown size={11} />
+                        </th>
+                      )}
+                      <th className="sortable" onClick={() => toggleSort('functional_score')}>
+                        Functional Score <ArrowUpDown size={11} />
+                      </th>
                       <th>4-Pillar</th>
-                      <th>Age (MYA)</th>
-                      <th>MS Counts</th>
+                      <th className="sortable" onClick={() => toggleSort('w0_mya')}>
+                        Age (MYA) <ArrowUpDown size={11} />
+                      </th>
+                      <th className="sortable" onClick={() => toggleSort('spectral_counts')}>
+                        MS Counts <ArrowUpDown size={11} />
+                      </th>
                       <th>Cellular Functions</th>
-                      <th>PPIs</th>
-                      <th>Variants</th>
+                      <th className="sortable" onClick={() => toggleSort('ppi_reg_count')}>
+                        PPIs <ArrowUpDown size={11} />
+                      </th>
+                      <th className="sortable" onClick={() => toggleSort('kinase_count')}>
+                        Kinases <ArrowUpDown size={11} />
+                      </th>
+                      <th>Context</th>
+                      <th
+                        className="sortable"
+                        onClick={() => toggleSort('nearby_pathogenic_variants')}
+                      >
+                        Variants <ArrowUpDown size={11} />
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {matched.map((s, idx) => {
+                    {sortedMatched.map((s, idx) => {
                       const hcList = (s.hc_cell_funcs || '')
                         .split(',')
                         .map((x) => x.trim())
                         .filter(Boolean);
+                      const protBase = `/protein/${encodeURIComponent(s.uniprot)}?site=${s.position}`;
+                      const ppiDir = formatPpiDirArrows(s.ppi_dir_flags);
+                      const hasContext =
+                        Boolean(s.is_known_psp) ||
+                        Boolean(s.is_hotspot) ||
+                        Boolean(s.is_interface);
+
                       return (
                         <tr key={s.site_id || `${s.uniprot}-${s.position}-${idx}`}>
                           <td>
-                            <Link
-                              to={`/protein/${encodeURIComponent(s.uniprot)}?site=${s.position}`}
-                              style={{ fontWeight: 600 }}
-                            >
+                            <Link to={protBase} style={{ fontWeight: 600 }}>
                               {s.gene_name || s.uniprot}
                             </Link>
                             <div className="mono text-xs text-subtle">{s.uniprot}</div>
                           </td>
                           <td className="mono" style={{ fontWeight: 600 }}>
-                            <Link
-                              to={`/protein/${encodeURIComponent(s.uniprot)}?site=${s.position}`}
-                            >
+                            <Link to={protBase}>
                               {s.residue}
                               {s.position}
                             </Link>
                           </td>
+                          {hasUserLog2fc && (
+                            <td className="mono" style={{ fontWeight: 600 }}>
+                              {s.user_log2fc !== null && s.user_log2fc !== undefined ? (
+                                <span
+                                  style={{
+                                    color:
+                                      s.user_log2fc > 0
+                                        ? '#0F766E'
+                                        : s.user_log2fc < 0
+                                        ? '#B91C1C'
+                                        : 'var(--ink-muted)',
+                                  }}
+                                >
+                                  {s.user_log2fc > 0 ? '+' : ''}
+                                  {Number(s.user_log2fc).toFixed(2)}
+                                </span>
+                              ) : (
+                                <span className="text-subtle">—</span>
+                              )}
+                            </td>
+                          )}
                           <td>
                             <ScoreBar score={s.functional_score} />
                           </td>
@@ -236,19 +547,71 @@ export default function BatchPage() {
                             {hcList.length > 0 ? (
                               <div className="flex-row flex-wrap" style={{ gap: 4 }}>
                                 {hcList.map((slug) => (
-                                  <span key={slug} className="tag tag-teal">
+                                  <Link
+                                    key={slug}
+                                    to={`/explore?process=${encodeURIComponent(slug)}&hc_only=1`}
+                                    className="tag tag-teal tag-link"
+                                    title={`Explore ${PROCESS_MAP[slug]?.label || slug} (HC)`}
+                                  >
                                     {PROCESS_MAP[slug]?.short || slug}
-                                  </span>
+                                  </Link>
                                 ))}
                               </div>
                             ) : (
                               <span className="text-subtle">—</span>
                             )}
                           </td>
-                          <td className="mono">{s.ppi_reg_count ?? 0}</td>
+                          <td className="mono">
+                            {s.ppi_reg_count > 0 ? (
+                              <Link
+                                to={`${protBase}&tab=ppi`}
+                                className="tag tag-blue tag-link"
+                                title={ppiDir.title}
+                              >
+                                {s.ppi_reg_count}
+                                {ppiDir.arrows}
+                              </Link>
+                            ) : (
+                              '0'
+                            )}
+                          </td>
+                          <td className="mono">
+                            {s.kinase_count > 0 ? (
+                              <Link
+                                to={`${protBase}&tab=kinases`}
+                                className="tag tag-amber tag-link"
+                                title="View upstream kinases"
+                              >
+                                {s.kinase_count}
+                              </Link>
+                            ) : (
+                              '0'
+                            )}
+                          </td>
+                          <td>
+                            {hasContext ? (
+                              <div className="flex-row flex-wrap" style={{ gap: 4 }}>
+                                {Boolean(s.is_known_psp) && <span className="tag tag-teal">PSP</span>}
+                                {Boolean(s.is_hotspot) && (
+                                  <span className="tag tag-amber">Hotspot</span>
+                                )}
+                                {Boolean(s.is_interface) && (
+                                  <span className="tag tag-blue">Interface</span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-subtle">—</span>
+                            )}
+                          </td>
                           <td className="mono">
                             {s.nearby_pathogenic_variants > 0 ? (
-                              <span className="tag tag-red">{s.nearby_pathogenic_variants}</span>
+                              <Link
+                                to={`${protBase}&tab=variants`}
+                                className="tag tag-red tag-link"
+                                title="View nearby pathogenic variants"
+                              >
+                                {s.nearby_pathogenic_variants}
+                              </Link>
                             ) : (
                               '0'
                             )}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
-import { RotateCcw, Layers, ShieldAlert, GitCompare } from 'lucide-react';
+import { RotateCcw, Layers, ShieldAlert, GitCompare, X } from 'lucide-react';
 import { api, scoreColor } from '../api';
 
 function parseInterfaceResidues(ppiRegulations = []) {
@@ -30,6 +30,9 @@ export default function AlphaFoldViewer({
   selectedSite,
   onSelectSite,
   externalHighlightPpi = false,
+  focusedInterfaceResidues = null,
+  focusedPartnerLabel = null,
+  onClearFocusedInterface = null,
 }) {
   const containerRef = useRef(null);
   const viewerRef = useRef(null);
@@ -43,16 +46,27 @@ export default function AlphaFoldViewer({
   const [showPpiInterfaces, setShowPpiInterfaces] = useState(false);
   const [showVariants, setShowVariants] = useState(false);
 
+  const hasFocusedPartnerInterface =
+    Array.isArray(focusedInterfaceResidues) && focusedInterfaceResidues.length > 0;
+
   useEffect(() => {
-    if (externalHighlightPpi) {
+    if (externalHighlightPpi || hasFocusedPartnerInterface) {
       setShowPpiInterfaces(true);
     }
-  }, [externalHighlightPpi]);
+  }, [externalHighlightPpi, hasFocusedPartnerInterface]);
 
-  const interfaceResidues = useMemo(
+  const allInterfaceResidues = useMemo(
     () => parseInterfaceResidues(ppiRegulations),
     [ppiRegulations]
   );
+
+  // If a specific PPI partner's interface was clicked, highlight ONLY that partner's residues
+  const activeInterfaceResidues = useMemo(() => {
+    if (hasFocusedPartnerInterface) {
+      return focusedInterfaceResidues;
+    }
+    return allInterfaceResidues;
+  }, [hasFocusedPartnerInterface, focusedInterfaceResidues, allInterfaceResidues]);
 
   const pathogenicResidues = useMemo(() => {
     const s = new Set();
@@ -156,13 +170,14 @@ export default function AlphaFoldViewer({
         viewer.setStyle({}, { cartoon: { color: '#CBD5E1', thickness: 0.35 } });
       }
 
-      // Highlight PPI interface residues if toggled
-      if (showPpiInterfaces && interfaceResidues.length > 0) {
+      // Highlight PPI interface residues (specific partner if focused, otherwise protein-wide)
+      if ((showPpiInterfaces || hasFocusedPartnerInterface) && activeInterfaceResidues.length > 0) {
+        const ifaceColor = hasFocusedPartnerInterface ? '#1D4ED8' : '#0F766E';
         viewer.addStyle(
-          { resi: interfaceResidues },
+          { resi: activeInterfaceResidues },
           {
-            cartoon: { color: '#0F766E' },
-            stick: { color: '#0F766E', radius: 0.16, opacity: 0.85 },
+            cartoon: { color: ifaceColor },
+            stick: { color: ifaceColor, radius: 0.18, opacity: 0.88 },
           }
         );
       }
@@ -259,8 +274,9 @@ export default function AlphaFoldViewer({
     sites,
     selectedSite,
     showPpiInterfaces,
+    hasFocusedPartnerInterface,
     showVariants,
-    interfaceResidues,
+    activeInterfaceResidues,
     pathogenicResidues,
     onSelectSite,
   ]);
@@ -329,17 +345,51 @@ export default function AlphaFoldViewer({
       </div>
 
       <div className="af-toolbar">
-        <div className="flex-row flex-wrap">
-          <button
-            type="button"
-            className={`btn btn-sm ${showPpiInterfaces ? 'btn-active' : ''}`}
-            onClick={() => setShowPpiInterfaces((v) => !v)}
-            disabled={interfaceResidues.length === 0}
-            title="Toggle Ogata 2026 PPI interface residues in 3D"
-          >
-            <GitCompare size={13} />
-            PPI Interfaces ({interfaceResidues.length})
-          </button>
+        <div className="flex-row flex-wrap" style={{ gap: 6 }}>
+          {hasFocusedPartnerInterface ? (
+            <span
+              className="tag tag-blue"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              title="Showing interface residues for this specific PPI partner"
+            >
+              <GitCompare size={12} />
+              Partner Interface: {focusedPartnerLabel || 'Selected'} (
+              {focusedInterfaceResidues.length} res)
+              {onClearFocusedInterface && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearFocusedInterface();
+                    setShowPpiInterfaces(false);
+                  }}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    padding: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                  }}
+                  title="Clear partner interface focus"
+                  aria-label="Clear partner interface focus"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </span>
+          ) : (
+            <button
+              type="button"
+              className={`btn btn-sm ${showPpiInterfaces ? 'btn-active' : ''}`}
+              onClick={() => setShowPpiInterfaces((v) => !v)}
+              disabled={allInterfaceResidues.length === 0}
+              title="Toggle all Ogata 2026 PPI interface residues in 3D"
+            >
+              <GitCompare size={13} />
+              PPI Interfaces ({allInterfaceResidues.length})
+            </button>
+          )}
           <button
             type="button"
             className={`btn btn-sm ${showVariants ? 'btn-active' : ''}`}

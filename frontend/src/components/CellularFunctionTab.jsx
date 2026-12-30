@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CELLULAR_PROCESSES, formatScore } from '../api';
 
 export default function CellularFunctionTab({
@@ -44,13 +45,28 @@ export default function CellularFunctionTab({
     return list;
   }, [cellularFunctions, sites, onlyHc]);
 
-  // Top sites for compact grouped SVG profile (up to 10 most functional/divergent sites)
+  // Top sites for grouped SVG profile — ALWAYS include selectedSite if it has predictions!
   const chartRows = useMemo(() => {
-    return [...rows]
+    const top10 = [...rows]
       .sort((a, b) => (b.hasHc ? 1 : 0) - (a.hasHc ? 1 : 0) || b.maxScore - a.maxScore)
-      .slice(0, 10)
-      .sort((a, b) => a.position - b.position);
-  }, [rows]);
+      .slice(0, 10);
+
+    if (selectedSite) {
+      const alreadyIn = top10.some((r) => r.site_id === selectedSite.site_id);
+      if (!alreadyIn) {
+        const selRow = rows.find((r) => r.site_id === selectedSite.site_id);
+        if (selRow) {
+          if (top10.length >= 10) {
+            top10[top10.length - 1] = selRow;
+          } else {
+            top10.push(selRow);
+          }
+        }
+      }
+    }
+
+    return top10.sort((a, b) => a.position - b.position);
+  }, [rows, selectedSite]);
 
   if (cellularFunctions.length === 0) {
     return (
@@ -74,15 +90,22 @@ export default function CellularFunctionTab({
                 Cellular Process Profile Across Phosphosites (van Gerwen et al. 2026)
               </div>
               <div className="panel-subtitle">
-                Comparing predicted probabilities across 6 cellular processes to reveal functionally divergent sites on the same protein
+                Comparing predicted probabilities across 6 cellular processes · Click any process
+                tag to explore proteome-wide high-confidence sites
               </div>
             </div>
-            <div className="flex-row flex-wrap">
+            <div className="flex-row flex-wrap" style={{ gap: 6 }}>
               {CELLULAR_PROCESSES.map((p) => (
-                <span key={p.slug} className="legend-item text-xs text-muted">
-                  <span className="legend-dot" style={{ background: p.color }} />
+                <Link
+                  key={p.slug}
+                  to={`/explore?process=${encodeURIComponent(p.slug)}&hc_only=1`}
+                  className="tag"
+                  style={{ textDecoration: 'none', gap: 5 }}
+                  title={`Explore all High-Confidence ${p.label} sites across the proteome`}
+                >
+                  <span className="legend-dot" style={{ background: p.color, width: 7, height: 7 }} />
                   {p.short}
-                </span>
+                </Link>
               ))}
             </div>
           </div>
@@ -135,7 +158,8 @@ export default function CellularFunctionTab({
                         height={152}
                         rx={4}
                         fill="#F0FDFA"
-                        stroke="#99F6E4"
+                        stroke="#0F766E"
+                        strokeWidth={1.25}
                       />
                     )}
                     {CELLULAR_PROCESSES.map((proc, pIdx) => {
@@ -157,7 +181,12 @@ export default function CellularFunctionTab({
                             fill={proc.color}
                             opacity={cf?.is_high_confidence ? 1 : 0.45}
                           >
-                            <title>{`${row.residue}${row.position} · ${proc.label}: ${formatScore(val, 3)}${cf?.is_high_confidence ? ' (High Confidence FPR < 5%)' : ''}${cf?.is_psp_known ? ' (PSP Known)' : ''}`}</title>
+                            <title>{`${row.residue}${row.position} · ${proc.label}: ${formatScore(
+                              val,
+                              3
+                            )}${cf?.is_high_confidence ? ' (High Confidence FPR < 5%)' : ''}${
+                              cf?.is_psp_known ? ' (PSP Known)' : ''
+                            }`}</title>
                           </rect>
                           {cf?.is_high_confidence ? (
                             <circle cx={bx + 3.5} cy={166 - h - 4} r={2} fill={proc.color} />
@@ -192,7 +221,8 @@ export default function CellularFunctionTab({
             <div className="panel-title">6-Process Cellular Function Matrix</div>
             <div className="panel-subtitle">
               Outlined cells indicate <strong>High-Confidence predictions (FPR &lt; 5%)</strong>;{' '}
-              <span className="tag tag-teal">PSP</span> marks known PhosphoSitePlus regulatory annotations.
+              <span className="tag tag-teal">PSP</span> marks known PhosphoSitePlus regulatory
+              annotations.
             </div>
           </div>
           <label className="filter-checkbox" style={{ marginBottom: 0 }}>
@@ -211,7 +241,15 @@ export default function CellularFunctionTab({
               <tr>
                 <th>Site</th>
                 {CELLULAR_PROCESSES.map((p) => (
-                  <th key={p.slug}>{p.label}</th>
+                  <th key={p.slug}>
+                    <Link
+                      to={`/explore?process=${encodeURIComponent(p.slug)}&hc_only=1`}
+                      style={{ color: 'inherit', textDecoration: 'none' }}
+                      title={`Explore proteome-wide High-Confidence ${p.label} sites`}
+                    >
+                      {p.label}
+                    </Link>
+                  </th>
                 ))}
               </tr>
             </thead>

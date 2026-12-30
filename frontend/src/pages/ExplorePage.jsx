@@ -18,6 +18,7 @@ const INITIAL_FILTERS = {
   hotspot_only: false,
   interface_only: false,
   has_variant: false,
+  has_kinase: false,
   psp_only: false,
   sort_by: 'functional_score',
   sort_dir: 'desc',
@@ -25,15 +26,77 @@ const INITIAL_FILTERS = {
   page_size: 50,
 };
 
-export default function ExplorePage() {
-  const [searchParams] = useSearchParams();
-  const [filters, setFilters] = useState(() => ({
+function parseBoolParam(val) {
+  return val === '1' || val === 'true';
+}
+
+function filtersFromSearchParams(sp) {
+  const pageNum = parseInt(sp.get('page'), 10);
+  return {
     ...INITIAL_FILTERS,
-    q: searchParams.get('q') || '',
-  }));
+    q: sp.get('q') || '',
+    min_score: sp.get('min_score') || '',
+    max_score: sp.get('max_score') || '',
+    residue: sp.get('residue') || '',
+    process: sp.get('process') || '',
+    hc_only: parseBoolParam(sp.get('hc_only')),
+    has_ppi: parseBoolParam(sp.get('has_ppi')),
+    ppi_direction: sp.get('ppi_direction') || '',
+    hotspot_only: parseBoolParam(sp.get('hotspot_only')),
+    interface_only: parseBoolParam(sp.get('interface_only')),
+    has_variant: parseBoolParam(sp.get('has_variant')),
+    has_kinase: parseBoolParam(sp.get('has_kinase')),
+    psp_only: parseBoolParam(sp.get('psp_only')),
+    sort_by: sp.get('sort_by') || 'functional_score',
+    sort_dir: sp.get('sort_dir') === 'asc' ? 'asc' : 'desc',
+    page: Number.isFinite(pageNum) && pageNum > 0 ? pageNum : 1,
+  };
+}
+
+function filtersToSearchParams(f) {
+  const sp = new URLSearchParams();
+  if (f.q) sp.set('q', f.q);
+  if (f.min_score !== '' && f.min_score !== null && f.min_score !== undefined) {
+    sp.set('min_score', String(f.min_score));
+  }
+  if (f.max_score !== '' && f.max_score !== null && f.max_score !== undefined) {
+    sp.set('max_score', String(f.max_score));
+  }
+  if (f.residue) sp.set('residue', f.residue);
+  if (f.process) sp.set('process', f.process);
+  if (f.hc_only) sp.set('hc_only', '1');
+  if (f.has_ppi) sp.set('has_ppi', '1');
+  if (f.ppi_direction) sp.set('ppi_direction', f.ppi_direction);
+  if (f.hotspot_only) sp.set('hotspot_only', '1');
+  if (f.interface_only) sp.set('interface_only', '1');
+  if (f.has_variant) sp.set('has_variant', '1');
+  if (f.has_kinase) sp.set('has_kinase', '1');
+  if (f.psp_only) sp.set('psp_only', '1');
+  if (f.sort_by && f.sort_by !== 'functional_score') sp.set('sort_by', f.sort_by);
+  if (f.sort_dir && f.sort_dir !== 'desc') sp.set('sort_dir', f.sort_dir);
+  if (f.page && f.page > 1) sp.set('page', String(f.page));
+  return sp;
+}
+
+export default function ExplorePage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [filters, setFilters] = useState(() => filtersFromSearchParams(searchParams));
   const [result, setResult] = useState({ items: [], total: 0, page: 1, page_size: 50 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const spKey = searchParams.toString();
+
+  // Sync URL -> state on Back/Forward or external Link navigation
+  useEffect(() => {
+    const parsed = filtersFromSearchParams(searchParams);
+    setFilters((prev) => {
+      if (filtersToSearchParams(prev).toString() === filtersToSearchParams(parsed).toString()) {
+        return prev;
+      }
+      return parsed;
+    });
+  }, [spKey]);
 
   const loadData = useCallback(async (f) => {
     setLoading(true);
@@ -61,17 +124,25 @@ export default function ExplorePage() {
     return () => clearTimeout(timer);
   }, [filters, loadData]);
 
+  const applyFilters = (next) => {
+    setFilters(next);
+    const nextSp = filtersToSearchParams(next);
+    if (nextSp.toString() !== searchParams.toString()) {
+      setSearchParams(nextSp, { replace: true });
+    }
+  };
+
   const updateFilter = (patch) => {
-    setFilters((prev) => ({ ...prev, ...patch, page: patch.page ?? 1 }));
+    applyFilters({ ...filters, ...patch, page: patch.page ?? 1 });
   };
 
   const toggleSort = (col) => {
-    setFilters((prev) => ({
-      ...prev,
+    applyFilters({
+      ...filters,
       sort_by: col,
-      sort_dir: prev.sort_by === col && prev.sort_dir === 'desc' ? 'asc' : 'desc',
+      sort_dir: filters.sort_by === col && filters.sort_dir === 'desc' ? 'asc' : 'desc',
       page: 1,
-    }));
+    });
   };
 
   const [exporting, setExporting] = useState(false);
@@ -99,7 +170,7 @@ export default function ExplorePage() {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() => setFilters(INITIAL_FILTERS)}
+              onClick={() => applyFilters(INITIAL_FILTERS)}
             >
               <RotateCcw size={12} /> Reset
             </button>
@@ -273,6 +344,14 @@ export default function ExplorePage() {
             <label className="filter-checkbox">
               <input
                 type="checkbox"
+                checked={filters.has_kinase}
+                onChange={(e) => updateFilter({ has_kinase: e.target.checked })}
+              />
+              Has Curated Kinase
+            </label>
+            <label className="filter-checkbox">
+              <input
+                type="checkbox"
                 checked={filters.psp_only}
                 onChange={(e) => updateFilter({ psp_only: e.target.checked })}
               />
@@ -332,13 +411,16 @@ export default function ExplorePage() {
                   <th className="sortable" onClick={() => toggleSort('ppi_reg_count')}>
                     PPIs <ArrowUpDown size={11} />
                   </th>
+                  <th className="sortable" onClick={() => toggleSort('kinase_count')}>
+                    Kinases <ArrowUpDown size={11} />
+                  </th>
                   <th>Annotations</th>
                 </tr>
               </thead>
               <tbody>
                 {!loading && result.items.length === 0 && (
                   <tr>
-                    <td colSpan={9}>
+                    <td colSpan={10}>
                       <div className="state-box">
                         No phosphosites match the current filter criteria.
                       </div>
@@ -350,19 +432,17 @@ export default function ExplorePage() {
                     .split(',')
                     .map((x) => x.trim())
                     .filter(Boolean);
+                  const protBase = `/protein/${encodeURIComponent(s.uniprot)}?site=${s.position}`;
                   return (
                     <tr key={s.site_id || `${s.uniprot}_${s.position}`}>
                       <td>
-                        <Link
-                          to={`/protein/${encodeURIComponent(s.uniprot)}?site=${s.position}`}
-                          style={{ fontWeight: 600 }}
-                        >
+                        <Link to={protBase} style={{ fontWeight: 600 }}>
                           {s.gene_name || s.uniprot}
                         </Link>
                         <div className="mono text-xs text-subtle">{s.uniprot}</div>
                       </td>
                       <td className="mono" style={{ fontWeight: 600 }}>
-                        <Link to={`/protein/${encodeURIComponent(s.uniprot)}?site=${s.position}`}>
+                        <Link to={protBase}>
                           {s.residue}
                           {s.position}
                         </Link>
@@ -381,9 +461,14 @@ export default function ExplorePage() {
                         {hcList.length > 0 ? (
                           <div className="flex-row flex-wrap" style={{ gap: 4 }}>
                             {hcList.slice(0, 2).map((slug) => (
-                              <span key={slug} className="tag tag-teal">
+                              <Link
+                                key={slug}
+                                to={`/explore?process=${encodeURIComponent(slug)}&hc_only=1`}
+                                className="tag tag-teal tag-link"
+                                title={`Filter by ${PROCESS_MAP[slug]?.label || slug} (HC)`}
+                              >
                                 {PROCESS_MAP[slug]?.short || slug}
-                              </span>
+                              </Link>
                             ))}
                             {hcList.length > 2 && (
                               <span className="text-xs text-subtle">+{hcList.length - 2}</span>
@@ -395,7 +480,26 @@ export default function ExplorePage() {
                       </td>
                       <td className="mono">
                         {s.ppi_reg_count > 0 ? (
-                          <span className="tag tag-blue">{s.ppi_reg_count}</span>
+                          <Link
+                            to={`${protBase}&tab=ppi`}
+                            className="tag tag-blue tag-link"
+                            title="View regulated PPIs"
+                          >
+                            {s.ppi_reg_count}
+                          </Link>
+                        ) : (
+                          '0'
+                        )}
+                      </td>
+                      <td className="mono">
+                        {s.kinase_count > 0 ? (
+                          <Link
+                            to={`${protBase}&tab=kinases`}
+                            className="tag tag-amber tag-link"
+                            title="View upstream kinases"
+                          >
+                            {s.kinase_count}
+                          </Link>
                         ) : (
                           '0'
                         )}
@@ -405,9 +509,13 @@ export default function ExplorePage() {
                           {Boolean(s.is_known_psp) && <span className="tag tag-teal">PSP</span>}
                           {Boolean(s.is_hotspot) && <span className="tag tag-amber">Hotspot</span>}
                           {s.nearby_pathogenic_variants > 0 && (
-                            <span className="tag tag-red">
+                            <Link
+                              to={`${protBase}&tab=variants`}
+                              className="tag tag-red tag-link"
+                              title="View nearby pathogenic variants"
+                            >
                               {s.nearby_pathogenic_variants} Var
-                            </span>
+                            </Link>
                           )}
                         </div>
                       </td>
